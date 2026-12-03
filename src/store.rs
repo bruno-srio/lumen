@@ -3,8 +3,12 @@ use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
 use std::collections::HashSet;
 use std::fs;
+use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
-use yeelight::DiscoveryInfo;
+use yeelight::{
+    acceptable_id, allows_control, clean_text, limit_support, DiscoveryInfo, MAX_TEXT_CHARS,
+    MAX_TRACKED_DEVICES,
+};
 
 use crate::config::APP_ID;
 use crate::group_icons::{default_group_icon, normalize_group_icon};
@@ -120,12 +124,19 @@ impl DeviceStore {
 
     pub fn open(path: PathBuf) -> Self {
         let file = read_file(&path).unwrap_or_default();
-        Self {
+        let original = file.devices.clone();
+        let devices = sanitize_devices(file.devices);
+        let changed = devices != original;
+        let store = Self {
             path,
-            devices: RefCell::new(file.devices),
+            devices: RefCell::new(devices),
             presets: RefCell::new(file.presets),
             groups: RefCell::new(file.groups),
+        };
+        if changed {
+            store.persist();
         }
+        store
     }
 
     pub fn devices(&self) -> Vec<StoredDevice> {
@@ -141,24 +152,30 @@ impl DeviceStore {
     }
 
     pub fn remember_seen(&self, info: &DiscoveryInfo) {
+        if !acceptable_id(info.id.as_str()) || !allows_control(info.location) {
+            return;
+        }
+        let id = info.id.as_str().to_string();
+        let model = clean_text(&info.model, MAX_TEXT_CHARS);
+        let fw_ver = clean_text(&info.fw_ver, MAX_TEXT_CHARS);
+        let support = limit_support(&info.support);
         let mut devices = self.devices.borrow_mut();
-        if let Some(existing) = devices
-            .iter_mut()
-            .find(|device| device.id == info.id.as_str())
-        {
+        if let Some(existing) = devices.iter_mut().find(|device| device.id == id) {
             existing.last_address = info.location.to_string();
-            existing.model = info.model.clone();
-            existing.fw_ver = info.fw_ver.clone();
-            existing.support = info.support.clone();
+            existing.model = model;
+            existing.fw_ver = fw_ver;
+            existing.support = support;
             existing.last_seen = timestamp();
+        } else if devices.len() >= MAX_TRACKED_DEVICES {
+            return;
         } else {
             devices.push(StoredDevice {
-                id: info.id.as_str().to_string(),
+                id,
                 custom_name: None,
                 last_address: info.location.to_string(),
-                model: info.model.clone(),
-                fw_ver: info.fw_ver.clone(),
-                support: info.support.clone(),
+                model,
+                fw_ver,
+                support,
                 last_seen: timestamp(),
             });
         }
@@ -233,6 +250,48 @@ impl DeviceStore {
             tracing::error!("could not save device names: {err}");
         }
     }
+}
+
+fn sanitize_devices(devices: Vec<StoredDevice>) -> Vec<StoredDevice> {
+    let mut kept = Vec::new();
+    for device in devices {
+        if kept.len() >= MAX_TRACKED_DEVICES {
+            break;
+        }
+        let Some(device) = sanitize_device(device) else {
+            continue;
+        };
+        if kept
+            .iter()
+            .any(|existing: &StoredDevice| existing.id == device.id)
+        {
+            continue;
+        }
+        kept.push(device);
+    }
+    kept
+}
+
+fn sanitize_device(device: StoredDevice) -> Option<StoredDevice> {
+    if !acceptable_id(&device.id) {
+        return None;
+    }
+    let addr: SocketAddr = device.last_address.parse().ok()?;
+    if !allows_control(addr) {
+        return None;
+    }
+    Some(StoredDevice {
+        id: device.id.trim().to_ascii_lowercase(),
+        custom_name: device
+            .custom_name
+            .map(|name| clean_text(&name, MAX_TEXT_CHARS))
+            .filter(|name| !name.is_empty()),
+        last_address: addr.to_string(),
+        model: clean_text(&device.model, MAX_TEXT_CHARS),
+        fw_ver: clean_text(&device.fw_ver, MAX_TEXT_CHARS),
+        support: limit_support(&device.support),
+        last_seen: clean_text(&device.last_seen, MAX_TEXT_CHARS),
+    })
 }
 
 fn read_file(path: &Path) -> Option<FileContents> {
@@ -466,6 +525,89 @@ mod tests {
         );
         assert_eq!(row.overflow, 1);
         assert_eq!(row.tooltip, "Room\nBed\nDesk\nKitchen");
+    }
+
+    fn seen(id: &str, addr: &str) -> yeelight::DiscoveryInfo {
+        yeelight::DiscoveryInfo {
+            id: yeelight::DeviceId::new(id),
+            location: addr.parse().unwrap(),
+            model: "m".repeat(80),
+            fw_ver: "f".repeat(80),
+            support: vec!["set_power".into()],
+            power: None,
+            bright: None,
+            color_mode: None,
+            ct: None,
+            rgb: None,
+            hue: None,
+            sat: None,
+            name: "n".repeat(80),
+            max_age: None,
+        }
+    }
+
+    #[test]
+    fn remember_seen_caps_the_list_and_rejects_other_ports() {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!("lumen-store-cap-{nanos}.json"));
+        let store = DeviceStore::open(path.clone());
+        store.remember_seen(&seen("0xbad", "10.0.0.5:80"));
+        assert!(store.get("0xbad").is_none());
+        for index in 0..(yeelight::MAX_TRACKED_DEVICES + 5) {
+            store.remember_seen(&seen(&format!("0x{index:04x}"), "127.0.0.1:55443"));
+        }
+        assert_eq!(store.devices().len(), yeelight::MAX_TRACKED_DEVICES);
+        let first = store.get("0x0000").unwrap();
+        assert_eq!(first.model.chars().count(), yeelight::MAX_TEXT_CHARS);
+        assert_eq!(first.fw_ver.chars().count(), yeelight::MAX_TEXT_CHARS);
+        assert!(store.get("0x003f").is_some());
+        assert!(store.get("0x0040").is_none());
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn opening_a_poisoned_file_drops_disallowed_rows_and_the_extras() {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!("lumen-store-poison-{nanos}.json"));
+        let mut devices = vec![serde_json::json!({
+            "id": "0xbad",
+            "custom_name": null,
+            "last_address": "10.0.0.5:80",
+            "model": "color",
+            "fw_ver": "1",
+            "support": [],
+            "last_seen": "now"
+        })];
+        for index in 0..80 {
+            devices.push(serde_json::json!({
+                "id": format!("0x{index:04x}"),
+                "custom_name": null,
+                "last_address": "10.0.0.5:55443",
+                "model": "color",
+                "fw_ver": "1",
+                "support": [],
+                "last_seen": "now"
+            }));
+        }
+        fs::write(
+            &path,
+            serde_json::to_vec(&serde_json::json!({"version": 2, "devices": devices})).unwrap(),
+        )
+        .unwrap();
+        let store = DeviceStore::open(path.clone());
+        assert_eq!(store.devices().len(), yeelight::MAX_TRACKED_DEVICES);
+        assert!(store.get("0xbad").is_none());
+        assert!(store.get("0x0000").is_some());
+        assert!(store.get("0x0040").is_none());
+        let reloaded = DeviceStore::open(path.clone());
+        assert_eq!(reloaded.devices().len(), yeelight::MAX_TRACKED_DEVICES);
+        let _ = fs::remove_file(path);
     }
 
     #[test]

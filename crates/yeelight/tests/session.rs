@@ -1,7 +1,7 @@
 use std::time::Duration;
 use yeelight::{
-    run_manager, BackendCommand, BackendEvent, ColorUpdate, ConnectionState, EffectPreset,
-    FailReason, ManagerConfig, UnavailableReason,
+    run_manager, BackendCommand, BackendEvent, ColorUpdate, ConnectionState, DeviceId,
+    EffectPreset, FailReason, ManagerConfig, UnavailableReason, MAX_TRACKED_DEVICES,
 };
 use yeelight_sim::{BulbSpec, SimConfig, SimNetwork};
 
@@ -654,6 +654,258 @@ async fn simulated_sleep_timer_counts_down() {
     .expect("timer did not turn the bulb off");
     let _ = commands.send(BackendCommand::Shutdown).await;
     let _ = manager.await;
+}
+
+#[tokio::test]
+async fn track_does_not_dial_a_nonstandard_lan_port() {
+    let (commands, command_rx) = async_channel::bounded(8);
+    let (event_tx, events) = async_channel::bounded(8);
+    let manager = tokio::spawn(run_manager(
+        command_rx,
+        event_tx,
+        ManagerConfig {
+            listen_adverts: false,
+            ..test_config("127.0.0.1:9".parse().unwrap())
+        },
+    ));
+    commands
+        .send(BackendCommand::Track {
+            id: DeviceId::new("0xbad"),
+            addr: "10.0.0.5:80".parse().unwrap(),
+            support: vec![],
+            model: "color".into(),
+        })
+        .await
+        .unwrap();
+    commands
+        .send(BackendCommand::Probe {
+            addr: "127.0.0.1:1".parse().unwrap(),
+        })
+        .await
+        .unwrap();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(4);
+    loop {
+        let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+        if left.is_zero() {
+            panic!("timed out waiting for the closed-port probe");
+        }
+        let event = tokio::time::timeout(left, events.recv())
+            .await
+            .expect("timed out")
+            .expect("manager closed the event channel");
+        match event {
+            BackendEvent::ProbeFailed { addr } if addr.contains("127.0.0.1") => break,
+            BackendEvent::ConnectionChanged { .. } | BackendEvent::DeviceSeen(_) => {
+                panic!("dialed a disallowed control port: {event:?}");
+            }
+            _ => {}
+        }
+    }
+    let _ = commands.send(BackendCommand::Shutdown).await;
+    let _ = manager.await;
+}
+
+#[tokio::test]
+async fn discovery_stops_at_the_device_cap() {
+    let socket = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let probe_addr = socket.local_addr().unwrap();
+    tokio::spawn(async move {
+        let mut buf = [0u8; 2048];
+        let mut next = 0u32;
+        loop {
+            let Ok((_, peer)) = socket.recv_from(&mut buf).await else {
+                break;
+            };
+            next += 1;
+            let body = format!(
+                "HTTP/1.1 200 OK\r\n\
+                 Location: yeelight://127.0.0.1:9\r\n\
+                 id: 0x{next:08x}\r\n\
+                 model: color\r\n\
+                 fw_ver: 1\r\n\
+                 support: get_prop set_power\r\n\
+                 name: n{next}\r\n\r\n"
+            );
+            if socket.send_to(body.as_bytes(), peer).await.is_err() {
+                break;
+            }
+        }
+    });
+
+    let (commands, command_rx) = async_channel::unbounded();
+    let (event_tx, events) = async_channel::unbounded();
+    let manager = tokio::spawn(run_manager(
+        command_rx,
+        event_tx,
+        ManagerConfig {
+            listen_adverts: false,
+            searches_per_scan: 1,
+            search_gap: Duration::from_millis(1),
+            connect_timeout: Duration::from_millis(200),
+            ..ManagerConfig::default()
+        },
+    ));
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    for _ in 0..(MAX_TRACKED_DEVICES + 8) {
+        commands
+            .send(BackendCommand::Probe { addr: probe_addr })
+            .await
+            .unwrap();
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+
+    let mut seen = 0usize;
+    let mut quiet = 0u8;
+    let started = tokio::time::Instant::now();
+    while started.elapsed() < Duration::from_secs(4) {
+        match tokio::time::timeout(Duration::from_millis(150), events.recv()).await {
+            Ok(Ok(BackendEvent::DeviceSeen(_))) => {
+                seen += 1;
+                quiet = 0;
+            }
+            Ok(Ok(_)) => {}
+            Ok(Err(_)) => break,
+            Err(_) => {
+                quiet += 1;
+                if seen >= MAX_TRACKED_DEVICES && quiet >= 2 {
+                    break;
+                }
+            }
+        }
+    }
+    assert_eq!(seen, MAX_TRACKED_DEVICES);
+    let _ = commands.send(BackendCommand::Shutdown).await;
+    let _ = manager.await;
+}
+
+#[tokio::test]
+async fn live_session_ignores_a_second_address_until_it_fails() {
+    let id = "0x0000000000000d03";
+    let sim_a = start_one(id, "Real").await;
+    let sim_b = start_one(id, "Spoof").await;
+    let (commands, command_rx) = async_channel::bounded(32);
+    let (event_tx, events) = async_channel::bounded(64);
+    let manager = tokio::spawn(run_manager(
+        command_rx,
+        event_tx,
+        ManagerConfig {
+            listen_adverts: false,
+            initial_backoff: Duration::from_secs(30),
+            max_backoff: Duration::from_secs(30),
+            connect_timeout: Duration::from_millis(400),
+            command_timeout: Duration::from_millis(400),
+            min_slider_interval: Duration::from_millis(20),
+            ..ManagerConfig::default()
+        },
+    ));
+
+    commands
+        .send(BackendCommand::Probe {
+            addr: loopback(sim_a.discovery_addr()),
+        })
+        .await
+        .unwrap();
+    let BackendEvent::DeviceSeen(info) = wait_for(&events, Duration::from_secs(3), |event| {
+        matches!(event, BackendEvent::DeviceSeen(_))
+    })
+    .await
+    else {
+        unreachable!()
+    };
+    wait_for(&events, Duration::from_secs(3), |event| {
+        matches!(
+            event,
+            BackendEvent::ConnectionChanged {
+                state: ConnectionState::Online,
+                ..
+            }
+        )
+    })
+    .await;
+    commands
+        .send(BackendCommand::SetBrightness {
+            id: info.id.clone(),
+            brightness: 21,
+        })
+        .await
+        .unwrap();
+    wait_until_bright(&sim_a, 21).await;
+
+    commands
+        .send(BackendCommand::Probe {
+            addr: loopback(sim_b.discovery_addr()),
+        })
+        .await
+        .unwrap();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    commands
+        .send(BackendCommand::SetBrightness {
+            id: info.id.clone(),
+            brightness: 34,
+        })
+        .await
+        .unwrap();
+    wait_until_bright(&sim_a, 34).await;
+    assert_eq!(sim_b.bulbs()[0].snapshot().await.bright, 80);
+    assert_eq!(sim_b.bulbs()[0].snapshot().await.applied_commands, 0);
+
+    sim_a.bulbs()[0].set_accepting(false).await;
+    wait_for(&events, Duration::from_secs(3), |event| {
+        matches!(
+            event,
+            BackendEvent::ConnectionChanged {
+                state: ConnectionState::Unavailable(_),
+                ..
+            }
+        )
+    })
+    .await;
+    commands
+        .send(BackendCommand::Probe {
+            addr: loopback(sim_b.discovery_addr()),
+        })
+        .await
+        .unwrap();
+    wait_for(&events, Duration::from_secs(3), |event| {
+        matches!(
+            event,
+            BackendEvent::ConnectionChanged {
+                state: ConnectionState::Online,
+                ..
+            }
+        )
+    })
+    .await;
+    commands
+        .send(BackendCommand::SetBrightness {
+            id: info.id,
+            brightness: 15,
+        })
+        .await
+        .unwrap();
+    wait_until_bright(&sim_b, 15).await;
+    assert_eq!(sim_a.bulbs()[0].snapshot().await.bright, 34);
+
+    let _ = commands.send(BackendCommand::Shutdown).await;
+    let _ = manager.await;
+}
+
+fn loopback(addr: std::net::SocketAddr) -> std::net::SocketAddr {
+    std::net::SocketAddr::from((std::net::Ipv4Addr::LOCALHOST, addr.port()))
+}
+
+async fn start_one(id: &str, name: &str) -> SimNetwork {
+    SimNetwork::start(SimConfig {
+        discovery_port: 0,
+        multicast: false,
+        bulbs: vec![BulbSpec::color(id, name)],
+        stuck_quota: false,
+        latency: Duration::ZERO,
+        drop_after: None,
+        cron_tick: Duration::from_secs(60),
+    })
+    .await
+    .expect("simulator")
 }
 
 async fn wait_until_bright(sim: &SimNetwork, expected: u8) {

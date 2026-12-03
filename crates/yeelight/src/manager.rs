@@ -5,7 +5,7 @@ use crate::connection::{
 };
 use crate::discovery::{Discovery, DiscoveryConfig};
 use crate::discovery_msg::DISCOVERY_PORT;
-use crate::lan::is_lan_ipv4;
+use crate::limits::{acceptable_id, allows_control, MAX_TRACKED_DEVICES};
 use crate::props::{DeviceId, LightState};
 use crate::DiscoveryInfo;
 use async_channel::{Receiver, Sender};
@@ -144,6 +144,8 @@ pub enum BackendEvent {
 struct Running {
     tx: mpsc::Sender<DeviceCommand>,
     addr: SocketAddr,
+    /// While set, an advertisement must not move this device to another address.
+    hold_address: bool,
 }
 
 /// Runs until `Shutdown` or until the command channel closes.
@@ -274,22 +276,35 @@ pub async fn run(
                     pending_probes.remove(location.ip());
                 }
                 let caps = Capabilities::from_support(&info.support, &info.model);
+                let admitted = ensure_device(
+                    &mut devices,
+                    info.id.clone(),
+                    info.location,
+                    caps,
+                    &device_tx,
+                    &config,
+                );
+                if !admitted {
+                    continue;
+                }
                 let _ = events.send(BackendEvent::DeviceSeen(info.clone())).await;
                 let _ = events.send(BackendEvent::StateChanged {
                     id: info.id.clone(),
                     state: state_from_discovery(&info),
                 }).await;
-                ensure_device(
-                    &mut devices,
-                    info.id.clone(),
-                    info.location,
-                    caps.clone(),
-                    &device_tx,
-                    &config,
-                );
-                send_device(&devices, &info.id, DeviceCommand::SetCapabilities(caps));
             }
             Some((id, event)) = device_rx.recv() => {
+                if let Some(running) = devices.get_mut(&id) {
+                    match &event {
+                        DeviceEvent::Connection(ConnectionState::Online) => {
+                            running.hold_address = true;
+                        }
+                        DeviceEvent::Connection(ConnectionState::Unavailable(_)) => {
+                            running.hold_address = false;
+                        }
+                        _ => {}
+                    }
+                }
                 let mapped = match event {
                     DeviceEvent::Connection(state) => BackendEvent::ConnectionChanged { id, state },
                     DeviceEvent::State(state) => BackendEvent::StateChanged { id, state },
@@ -318,6 +333,7 @@ fn send_device(devices: &HashMap<DeviceId, Running>, id: &DeviceId, command: Dev
     }
 }
 
+/// Returns whether the advertisement should be shown and stored.
 fn ensure_device(
     devices: &mut HashMap<DeviceId, Running>,
     id: DeviceId,
@@ -325,18 +341,33 @@ fn ensure_device(
     caps: Capabilities,
     device_tx: &mpsc::Sender<(DeviceId, DeviceEvent)>,
     config: &ManagerConfig,
-) {
-    if !addr_is_lan(addr) {
-        warn!("refusing to connect to {addr}, which is outside the local network");
-        return;
+) -> bool {
+    if !acceptable_id(id.as_str()) {
+        debug!("refusing a device id that is empty or too long");
+        return false;
+    }
+    if !allows_control(addr) {
+        debug!("refusing control connection to {addr}");
+        return false;
     }
     if let Some(existing) = devices.get_mut(&id) {
         if existing.addr != addr {
+            if existing.hold_address {
+                debug!("keeping {id} on {} and ignoring {addr}", existing.addr);
+                return false;
+            }
+            if existing.tx.try_send(DeviceCommand::Relocate(addr)).is_err() {
+                return false;
+            }
             existing.addr = addr;
-            let _ = existing.tx.try_send(DeviceCommand::Relocate(addr));
+            existing.hold_address = true;
         }
         let _ = existing.tx.try_send(DeviceCommand::SetCapabilities(caps));
-        return;
+        return true;
+    }
+    if devices.len() >= MAX_TRACKED_DEVICES {
+        debug!("not tracking {id}: the device limit is {MAX_TRACKED_DEVICES}");
+        return false;
     }
 
     let (tx, rx) = mpsc::channel(32);
@@ -354,14 +385,15 @@ fn ensure_device(
             }
         }
     });
-    devices.insert(id, Running { tx, addr });
-}
-
-fn addr_is_lan(addr: SocketAddr) -> bool {
-    match addr {
-        SocketAddr::V4(addr) => is_lan_ipv4(*addr.ip()),
-        SocketAddr::V6(_) => false,
-    }
+    devices.insert(
+        id,
+        Running {
+            tx,
+            addr,
+            hold_address: true,
+        },
+    );
+    true
 }
 
 fn state_from_discovery(info: &DiscoveryInfo) -> LightState {

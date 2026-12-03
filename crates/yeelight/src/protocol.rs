@@ -1,6 +1,8 @@
 use crate::error::{DeviceError, Error};
+use crate::limits::MAX_MESSAGE_BYTES;
 use crate::props::{LightState, SYNC_PROPS};
 use serde_json::{json, Value};
+use tokio::io::{AsyncBufRead, AsyncBufReadExt};
 
 pub const POWER_DURATION_MS: u32 = 200;
 pub const SLIDER_DURATION_MS: u32 = 250;
@@ -303,6 +305,55 @@ pub fn parse_client_message(line: &str) -> Result<ClientMessage, Error> {
     Ok(ClientMessage { id, method, params })
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub enum LineRead {
+    Eof,
+    Line(String),
+    TooLong,
+}
+
+/// Read one LF-terminated message, or stop once `max` bytes have arrived without one.
+///
+/// The returned line does not include the newline. On [`LineRead::TooLong`] the
+/// buffered bytes are discarded with the reader state the caller drops.
+pub async fn read_limited_line<R>(reader: &mut R, max: usize) -> std::io::Result<LineRead>
+where
+    R: AsyncBufRead + Unpin,
+{
+    let mut line: Vec<u8> = Vec::new();
+    loop {
+        let available = reader.fill_buf().await?;
+        if available.is_empty() {
+            if line.is_empty() {
+                return Ok(LineRead::Eof);
+            }
+            return Ok(LineRead::Line(decode_line(&line)));
+        }
+        if let Some(pos) = available.iter().position(|byte| *byte == b'\n') {
+            let end = pos + 1;
+            if line.len() + end > max {
+                reader.consume(end);
+                return Ok(LineRead::TooLong);
+            }
+            line.extend_from_slice(&available[..end]);
+            reader.consume(end);
+            return Ok(LineRead::Line(decode_line(&line)));
+        }
+        if line.len() + available.len() > max {
+            return Ok(LineRead::TooLong);
+        }
+        line.extend_from_slice(available);
+        let consumed = available.len();
+        reader.consume(consumed);
+    }
+}
+
+fn decode_line(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes)
+        .trim_end_matches(['\r', '\n'])
+        .to_string()
+}
+
 /// Accumulates socket bytes and emits one parsed message per line.
 #[derive(Debug, Default)]
 pub struct LineBuffer {
@@ -315,24 +366,51 @@ impl LineBuffer {
     }
 
     pub fn push(&mut self, data: &[u8]) -> Vec<Result<Incoming, Error>> {
-        self.buf.extend_from_slice(data);
         let mut out = Vec::new();
-        while let Some(pos) = self.buf.iter().position(|byte| *byte == b'\n') {
-            let line: Vec<u8> = self.buf.drain(..=pos).collect();
-            let text = String::from_utf8_lossy(&line);
-            let text = text.trim_end_matches(['\r', '\n']);
-            if text.is_empty() {
+        let mut rest = data;
+        while !rest.is_empty() {
+            if let Some(pos) = rest.iter().position(|byte| *byte == b'\n') {
+                let end = pos + 1;
+                if self.buf.len() + end > MAX_MESSAGE_BYTES {
+                    self.buf.clear();
+                    out.push(Err(Error::Parse("message too long".into())));
+                    rest = &rest[end..];
+                    continue;
+                }
+                self.buf.extend_from_slice(&rest[..end]);
+                rest = &rest[end..];
+                if let Some(parsed) = finish_line(&mut self.buf) {
+                    out.push(parsed);
+                }
                 continue;
             }
-            out.push(parse_incoming(text));
+            if self.buf.len() + rest.len() > MAX_MESSAGE_BYTES {
+                self.buf.clear();
+                out.push(Err(Error::Parse("message too long".into())));
+            } else {
+                self.buf.extend_from_slice(rest);
+            }
+            break;
         }
         out
+    }
+}
+
+fn finish_line(buf: &mut Vec<u8>) -> Option<Result<Incoming, Error>> {
+    let line = std::mem::take(buf);
+    let text = String::from_utf8_lossy(&line);
+    let text = text.trim_end_matches(['\r', '\n']);
+    if text.is_empty() {
+        None
+    } else {
+        Some(parse_incoming(text))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tokio::io::AsyncRead;
 
     #[test]
     fn encodes_spec_examples() {
@@ -416,5 +494,74 @@ mod tests {
         let mut buffer = LineBuffer::new();
         let parsed = buffer.push(b"garbage\r\n");
         assert!(parsed[0].is_err());
+    }
+
+    #[test]
+    fn line_buffer_rejects_an_overlong_message() {
+        let mut buffer = LineBuffer::new();
+        let chunk = vec![b'A'; MAX_MESSAGE_BYTES + 1];
+        let parsed = buffer.push(&chunk);
+        assert!(parsed[0].is_err());
+        assert!(buffer.buf.is_empty());
+        let ok = buffer.push(b"{\"id\":1,\"result\":[\"ok\"]}\r\n");
+        assert!(matches!(ok[0], Ok(Incoming::Result { .. })));
+    }
+
+    #[tokio::test]
+    async fn limited_line_stops_before_reading_a_megabyte() {
+        let payload = vec![b'A'; 1024 * 1024];
+        let mut source = CountingRead {
+            data: &payload,
+            pos: 0,
+        };
+        let mut reader = tokio::io::BufReader::with_capacity(8 * 1024, &mut source);
+        let result = read_limited_line(&mut reader, MAX_MESSAGE_BYTES)
+            .await
+            .unwrap();
+        assert!(matches!(result, LineRead::TooLong));
+        assert!(source.pos < 64 * 1024, "read {} bytes", source.pos);
+        assert!(source.pos < payload.len());
+    }
+
+    #[tokio::test]
+    async fn limited_line_returns_a_normal_result() {
+        let payload = b"{\"id\":1,\"result\":[\"ok\"]}\r\n";
+        let mut source = CountingRead {
+            data: payload,
+            pos: 0,
+        };
+        let mut reader = tokio::io::BufReader::new(&mut source);
+        let result = read_limited_line(&mut reader, MAX_MESSAGE_BYTES)
+            .await
+            .unwrap();
+        let LineRead::Line(text) = result else {
+            panic!("expected a line");
+        };
+        assert!(matches!(
+            parse_incoming(&text).unwrap(),
+            Incoming::Result { id: 1, .. }
+        ));
+    }
+
+    struct CountingRead<'a> {
+        data: &'a [u8],
+        pos: usize,
+    }
+
+    impl AsyncRead for CountingRead<'_> {
+        fn poll_read(
+            self: std::pin::Pin<&mut Self>,
+            _cx: &mut std::task::Context<'_>,
+            buf: &mut tokio::io::ReadBuf<'_>,
+        ) -> std::task::Poll<std::io::Result<()>> {
+            let this = self.get_mut();
+            if this.pos >= this.data.len() {
+                return std::task::Poll::Ready(Ok(()));
+            }
+            let n = (this.data.len() - this.pos).min(buf.remaining()).min(1024);
+            buf.put_slice(&this.data[this.pos..this.pos + n]);
+            this.pos += n;
+            std::task::Poll::Ready(Ok(()))
+        }
     }
 }

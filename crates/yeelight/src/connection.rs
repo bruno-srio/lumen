@@ -1,14 +1,17 @@
 use crate::capabilities::Capabilities;
 use crate::color::{hs_to_rgb, rgb_to_hs, Rgb};
 use crate::error::Error;
+use crate::limits::{allows_control, MAX_MESSAGE_BYTES};
 use crate::props::LightState;
-use crate::protocol::{encode_command, parse_incoming, Command, Incoming};
+use crate::protocol::{
+    encode_command, parse_incoming, read_limited_line, Command, Incoming, LineRead,
+};
 use crate::scheduler::{channel_of, Channel, PollAction, Scheduler};
 use socket2::TcpKeepalive;
 use std::io::ErrorKind;
 use std::net::SocketAddr;
 use std::time::Duration;
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncWriteExt, BufReader};
 use tokio::net::tcp::OwnedWriteHalf;
 use tokio::net::TcpStream;
 use tokio::sync::mpsc::{self, error::TryRecvError};
@@ -123,6 +126,14 @@ pub async fn run_device(
     events: mpsc::Sender<DeviceEvent>,
     limits: LinkConfig,
 ) {
+    if !allows_control(addr) {
+        let _ = events
+            .send(DeviceEvent::Connection(ConnectionState::Unavailable(
+                UnavailableReason::Network,
+            )))
+            .await;
+        return;
+    }
     let mut backoff = limits.initial_backoff;
     let mut scheduler = Scheduler::new(limits.min_slider_interval, limits.max_commands_per_minute);
     scheduler.stuck_after = limits.stuck_after;
@@ -146,8 +157,10 @@ pub async fn run_device(
         {
             ServeEnd::Shutdown => break,
             ServeEnd::Relocate(new_addr) => {
-                addr = new_addr;
-                backoff = limits.initial_backoff;
+                if allows_control(new_addr) {
+                    addr = new_addr;
+                    backoff = limits.initial_backoff;
+                }
             }
             ServeEnd::Stuck => {
                 let _ = events
@@ -279,7 +292,6 @@ async fn connect_and_serve(
 
     let (reader, mut writer) = stream.into_split();
     let mut reader = BufReader::new(reader);
-    let mut line = String::new();
     let mut inflight: Option<Inflight> = None;
     let mut online = false;
 
@@ -365,11 +377,14 @@ async fn connect_and_serve(
         };
 
         tokio::select! {
-            read = reader.read_line(&mut line) => {
+            read = read_limited_line(&mut reader, MAX_MESSAGE_BYTES) => {
                 match read {
-                    Ok(0) => return ServeEnd::Lost(UnavailableReason::Closed),
-                    Ok(_) => {
-                        let text = std::mem::take(&mut line);
+                    Ok(LineRead::Eof) => return ServeEnd::Lost(UnavailableReason::Closed),
+                    Ok(LineRead::TooLong) => {
+                        debug!("closing connection to {addr} because a message was too long");
+                        return ServeEnd::Lost(UnavailableReason::Network);
+                    }
+                    Ok(LineRead::Line(text)) => {
                         match handle_line(&text, &mut inflight, scheduler, events, &mut online).await {
                             LineEffect::Continue => {}
                             LineEffect::Stuck => return ServeEnd::Stuck,
@@ -624,6 +639,9 @@ fn tune(stream: &TcpStream) {
 
 /// Open a short-lived connection and exchange one command. Used by the control example.
 pub async fn transact(addr: SocketAddr, command: Command) -> Result<String, Error> {
+    if !allows_control(addr) {
+        return Err(Error::Rejected("refusing control connection"));
+    }
     let mut stream = timeout(Duration::from_secs(3), TcpStream::connect(addr))
         .await
         .map_err(|_| Error::Timeout)?
@@ -633,13 +651,37 @@ pub async fn transact(addr: SocketAddr, command: Command) -> Result<String, Erro
         .write_all(encode_command(1, &command).as_bytes())
         .await?;
     let mut reader = BufReader::new(stream);
-    let mut line = String::new();
-    let read = timeout(Duration::from_secs(5), reader.read_line(&mut line))
-        .await
-        .map_err(|_| Error::Timeout)?
-        .map_err(Error::Io)?;
-    if read == 0 {
-        return Err(Error::Closed);
+    let read = timeout(
+        Duration::from_secs(5),
+        read_limited_line(&mut reader, MAX_MESSAGE_BYTES),
+    )
+    .await
+    .map_err(|_| Error::Timeout)?
+    .map_err(Error::Io)?;
+    match read {
+        LineRead::Line(line) => Ok(line),
+        LineRead::Eof => Err(Error::Closed),
+        LineRead::TooLong => Err(Error::Parse("message too long".into())),
     }
-    Ok(line)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn transact_refuses_public_and_nonstandard_ports_before_connect() {
+        let public = transact("8.8.8.8:55443".parse().unwrap(), Command::set_power(true)).await;
+        assert!(matches!(public, Err(Error::Rejected(_))));
+        let odd_port = transact("10.0.0.5:80".parse().unwrap(), Command::set_power(true)).await;
+        assert!(matches!(odd_port, Err(Error::Rejected(_))));
+    }
+
+    #[tokio::test]
+    async fn transact_still_dials_loopback() {
+        let err = transact("127.0.0.1:1".parse().unwrap(), Command::sync())
+            .await
+            .unwrap_err();
+        assert!(matches!(err, Error::Io(_)));
+    }
 }

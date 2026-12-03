@@ -10,13 +10,13 @@ use std::net::{Ipv4Addr, SocketAddr};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream, UdpSocket};
 use tokio::sync::{mpsc, watch, Mutex};
 use yeelight::{
     encode_error, encode_notification, encode_ok, encode_result_strings, format_notify,
-    format_search_response, parse_client_message, ColorMode, DeviceId, DiscoveryInfo, LightState,
-    DISCOVERY_PORT, MULTICAST_ADDR,
+    format_search_response, parse_client_message, read_limited_line, ColorMode, DeviceId,
+    DiscoveryInfo, LightState, LineRead, DISCOVERY_PORT, MAX_MESSAGE_BYTES, MULTICAST_ADDR,
 };
 
 const MAX_CONNECTIONS: usize = 4;
@@ -488,7 +488,6 @@ async fn handle_connection(
     let mut reader = BufReader::new(reader);
     let (note_tx, mut note_rx) = mpsc::unbounded_channel();
     inner.notes.lock().await.push(note_tx);
-    let mut line = String::new();
     let mut recent: Vec<tokio::time::Instant> = Vec::new();
     loop {
         tokio::select! {
@@ -500,11 +499,10 @@ async fn handle_connection(
                 let Some(note) = note else { break };
                 if writer.write_all(note.as_bytes()).await.is_err() { break; }
             }
-            read = reader.read_line(&mut line) => {
+            read = read_limited_line(&mut reader, MAX_MESSAGE_BYTES) => {
                 match read {
-                    Ok(0) | Err(_) => break,
-                    Ok(_) => {
-                        let text = std::mem::take(&mut line);
+                    Ok(LineRead::Eof) | Ok(LineRead::TooLong) | Err(_) => break,
+                    Ok(LineRead::Line(text)) => {
                         if inner.latency > Duration::ZERO {
                             tokio::time::sleep(inner.latency).await;
                         }

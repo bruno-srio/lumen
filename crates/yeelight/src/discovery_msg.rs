@@ -1,5 +1,6 @@
 use crate::error::Error;
 use crate::lan::is_lan_ipv4;
+use crate::limits::{acceptable_id, allows_control, clean_text, limit_support, MAX_TEXT_CHARS};
 use crate::props::{parse_power, ColorMode, DeviceId};
 use std::collections::HashMap;
 use std::net::{Ipv4Addr, SocketAddr};
@@ -64,8 +65,9 @@ pub fn parse_discovery(message: &str) -> Result<DiscoveryInfo, Error> {
 
     let id = headers
         .get("id")
-        .filter(|value| !value.is_empty())
-        .ok_or_else(|| Error::Parse("discovery message has no id".into()))?;
+        .map(|value| value.trim())
+        .filter(|value| acceptable_id(value))
+        .ok_or_else(|| Error::Parse("discovery message has no usable id".into()))?;
     let location = headers
         .get("location")
         .ok_or_else(|| Error::Parse("discovery message has no location".into()))?;
@@ -78,18 +80,23 @@ pub fn parse_discovery(message: &str) -> Result<DiscoveryInfo, Error> {
                 .split_whitespace()
                 .filter(|method| !method.is_empty())
                 .map(str::to_string)
-                .collect()
+                .collect::<Vec<_>>()
         })
         .unwrap_or_default();
+    let support = limit_support(&support);
 
     Ok(DiscoveryInfo {
         id: DeviceId::new(id),
         location,
         model: headers
             .get("model")
-            .cloned()
+            .map(|value| clean_text(value, MAX_TEXT_CHARS))
+            .filter(|value| !value.is_empty())
             .unwrap_or_else(|| "unknown".into()),
-        fw_ver: headers.get("fw_ver").cloned().unwrap_or_default(),
+        fw_ver: headers
+            .get("fw_ver")
+            .map(|value| clean_text(value, MAX_TEXT_CHARS))
+            .unwrap_or_default(),
         support,
         power: headers.get("power").and_then(|value| parse_power(value)),
         bright: headers
@@ -104,7 +111,10 @@ pub fn parse_discovery(message: &str) -> Result<DiscoveryInfo, Error> {
         rgb: headers.get("rgb").and_then(|value| value.parse().ok()),
         hue: headers.get("hue").and_then(|value| value.parse().ok()),
         sat: headers.get("sat").and_then(|value| value.parse().ok()),
-        name: headers.get("name").cloned().unwrap_or_default(),
+        name: headers
+            .get("name")
+            .map(|value| clean_text(value, MAX_TEXT_CHARS))
+            .unwrap_or_default(),
         max_age: headers
             .get("cache-control")
             .and_then(|value| parse_max_age(value)),
@@ -125,6 +135,11 @@ pub fn validate_discovery(message: &str, source: Ipv4Addr) -> Result<DiscoveryIn
     }
     if !is_lan_ipv4(source) {
         return Err(Error::Rejected("sender is not on the local network"));
+    }
+    if !allows_control(info.location) {
+        return Err(Error::Rejected(
+            "control port is not allowed on this address",
+        ));
     }
     Ok(info)
 }
@@ -281,6 +296,31 @@ name: my_bulb\r\n\
         assert!(request.starts_with("M-SEARCH * HTTP/1.1\r\n"));
         assert!(request.contains("MAN: \"ssdp:discover\"\r\n"));
         assert!(request.contains("ST: wifi_bulb\r\n"));
+    }
+
+    #[test]
+    fn rejects_nonstandard_ports_except_on_loopback_and_caps_text() {
+        let lan_odd = RESPONSE.replace("192.168.1.239:55443", "10.0.0.5:80");
+        let err = validate_discovery(&lan_odd, Ipv4Addr::new(10, 0, 0, 5)).unwrap_err();
+        assert!(matches!(err, Error::Rejected(_)));
+
+        let lan_ok = RESPONSE.replace("192.168.1.239:55443", "10.0.0.5:55443");
+        let ok = validate_discovery(&lan_ok, Ipv4Addr::new(10, 0, 0, 5)).unwrap();
+        assert_eq!(ok.location.port(), 55443);
+
+        let loopback = RESPONSE.replace("192.168.1.239:55443", "127.0.0.1:9");
+        let local = validate_discovery(&loopback, Ipv4Addr::LOCALHOST).unwrap();
+        assert_eq!(local.location.port(), 9);
+
+        let long_name = format!("{}{}", "n".repeat(80), "\r\n");
+        let named = RESPONSE.replace("name: my_bulb\r\n", &format!("name: {long_name}"));
+        let info = parse_discovery(&named).unwrap();
+        assert_eq!(info.name.chars().count(), 64);
+        assert!(!info.name.chars().any(|character| character.is_control()));
+
+        let long_id = "x".repeat(65);
+        let bad_id = RESPONSE.replace("0x000000000015243f", &long_id);
+        assert!(parse_discovery(&bad_id).is_err());
     }
 
     #[test]

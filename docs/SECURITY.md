@@ -18,10 +18,12 @@ Yeelight states that device security in this mode depends on the network. Keep l
 - It drops discovery replies whose address is not a private, link-local, or loopback IPv4 address.
 - It drops a reply when the address in the message does not match the sender.
 - It will not open a control connection to a public IP address.
+- It will not open a control connection to a non-loopback address on any port other than TCP 55443. Loopback may use another port so the bundled simulator can run.
+- It closes a control connection that sends a message longer than 8 KB.
+- It remembers at most 64 lights. A saved list longer than that is trimmed when Lumen starts.
+- It does not move a light that is currently connected when another announcement claims that light's id. A new address is used only after the current connection fails, which is how a light is found again after its address changes.
 
-Loopback is allowed so the bundled simulator can be used for development.
-
-These checks do not stop an attacker who is already on the LAN. They can still spoof both the source address and the message.
+These checks do not stop an attacker who is already on the LAN. They can still spoof both the source address and the message, and they can still claim a light whose connection is down.
 
 ## Flatpak
 

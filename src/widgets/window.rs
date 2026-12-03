@@ -22,7 +22,10 @@ use gtk::prelude::*;
 use gtk::subclass::prelude::*;
 use std::cell::{Cell, OnceCell, RefCell};
 use std::net::SocketAddr;
-use yeelight::{BackendCommand, BackendEvent, Capabilities, ColorUpdate, DeviceId, EffectPreset};
+use yeelight::{
+    allows_control, BackendCommand, BackendEvent, Capabilities, ColorUpdate, ConnectionState,
+    DeviceId, EffectPreset, UnavailableReason,
+};
 
 mod imp {
     use super::*;
@@ -377,14 +380,21 @@ impl Window {
             }
             let caps = Capabilities::from_support(&saved.support, &saved.model);
             device.set_capabilities(&caps);
-            device.set_connection(&yeelight::ConnectionState::Connecting);
             if let Ok(addr) = saved.last_address.parse::<SocketAddr>() {
-                backend.send(BackendCommand::Track {
-                    id: DeviceId::new(&saved.id),
-                    addr,
-                    support: saved.support,
-                    model: saved.model,
-                });
+                if allows_control(addr) {
+                    device.set_connection(&ConnectionState::Connecting);
+                    backend.send(BackendCommand::Track {
+                        id: DeviceId::new(&saved.id),
+                        addr,
+                        support: saved.support,
+                        model: saved.model,
+                    });
+                } else {
+                    device
+                        .set_connection(&ConnectionState::Unavailable(UnavailableReason::Network));
+                }
+            } else {
+                device.set_connection(&ConnectionState::Unavailable(UnavailableReason::Network));
             }
         }
         self.update_page();
