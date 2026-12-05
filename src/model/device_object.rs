@@ -207,8 +207,9 @@ impl DeviceObject {
             self.set_delayoff(delayoff);
         }
         if let Some(name) = &state.name {
-            if self.bulb_name() != *name {
-                self.set_bulb_name(name.clone());
+            let cleaned = yeelight::clean_text(name, yeelight::MAX_TEXT_CHARS);
+            if !cleaned.is_empty() && self.bulb_name() != cleaned {
+                self.set_bulb_name(cleaned);
                 self.recompute_name();
             }
         }
@@ -395,5 +396,23 @@ mod tests {
         assert!(device.status_text().contains("LAN Control"));
         device.set_connection(&ConnectionState::Unavailable(UnavailableReason::StuckQuota));
         assert!(device.status_text().contains("wall switch"));
+    }
+
+    #[test]
+    fn bulb_name_from_state_respects_the_protocol_text_cap() {
+        init();
+        let device = DeviceObject::new("0xabc");
+        device.set_model("color");
+        let long = "n".repeat(200);
+        let mut state = LightState::default();
+        state.name = Some(long);
+        device.apply_state(&state);
+        assert_eq!(device.bulb_name().chars().count(), yeelight::MAX_TEXT_CHARS);
+        assert!(!device.bulb_name().chars().any(|c| c.is_control()));
+
+        let mut mixed = LightState::default();
+        mixed.name = Some(format!("Kitchen\n{}", "z".repeat(80)));
+        device.apply_state(&mixed);
+        assert_eq!(device.name().chars().count(), yeelight::MAX_TEXT_CHARS);
     }
 }

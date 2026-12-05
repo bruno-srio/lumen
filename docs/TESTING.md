@@ -12,6 +12,10 @@ cargo test --workspace
 
 The protocol suite covers message parsing, capability detection, the command scheduler, and simulator sessions. It does not need a display. The app suite covers saved names, groups, and the rules for group commands and add-by-address. It builds the GTK interface, so the machine that compiles it must have GTK 4, libadwaita, and `blueprint-compiler`. See [DEVELOPMENT.md](DEVELOPMENT.md). Without a display, run `xvfb-run cargo test -p lumen` where those libraries are installed.
 
+### Security regression tests
+
+LAN admission rules, discovery validation, device caps, relocate behavior, and poisoned `devices.json` rows have dedicated automated coverage. The integration file `crates/yeelight/tests/security_regressions.rs` pins the constants and policies from [SECURITY.md](SECURITY.md). Session tests in `crates/yeelight/tests/session.rs` exercise live TCP paths (caps, disallowed ports, address hold while online). The `lumen` crate tests in `src/store.rs` and `src/model/device_object.rs` verify that user-visible names stay bounded when data is saved or applied to a card. Run `cargo test -p yeelight -p yeelight-sim` and `cargo test -p lumen` after security changes.
+
 ## Simulator
 
 ```sh

@@ -657,6 +657,49 @@ async fn simulated_sleep_timer_counts_down() {
 }
 
 #[tokio::test]
+async fn track_rejects_public_ipv4_even_on_the_yeelight_port() {
+    let (commands, command_rx) = async_channel::bounded(8);
+    let (event_tx, events) = async_channel::bounded(8);
+    let manager = tokio::spawn(run_manager(
+        command_rx,
+        event_tx,
+        ManagerConfig {
+            listen_adverts: false,
+            ..test_config("127.0.0.1:9".parse().unwrap())
+        },
+    ));
+    commands
+        .send(BackendCommand::Track {
+            id: DeviceId::new("0xpublic"),
+            addr: "8.8.8.8:55443".parse().unwrap(),
+            support: vec![],
+            model: "color".into(),
+        })
+        .await
+        .unwrap();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+    while deadline > tokio::time::Instant::now() {
+        if let Ok(Ok(event)) = tokio::time::timeout(
+            Duration::from_millis(200),
+            events.recv(),
+        )
+        .await
+        {
+            match event {
+                BackendEvent::ConnectionChanged { .. } | BackendEvent::DeviceSeen(_) => {
+                    panic!("manager connected to a public address: {event:?}");
+                }
+                _ => {}
+            }
+        } else {
+            break;
+        }
+    }
+    let _ = commands.send(BackendCommand::Shutdown).await;
+    let _ = manager.await;
+}
+
+#[tokio::test]
 async fn track_does_not_dial_a_nonstandard_lan_port() {
     let (commands, command_rx) = async_channel::bounded(8);
     let (event_tx, events) = async_channel::bounded(8);

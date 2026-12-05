@@ -188,7 +188,7 @@ impl DeviceStore {
         let Some(device) = devices.iter_mut().find(|device| device.id == id) else {
             return;
         };
-        device.custom_name = name.filter(|name| !name.trim().is_empty());
+        device.custom_name = stored_custom_name(name);
         drop(devices);
         self.persist();
     }
@@ -230,6 +230,9 @@ impl DeviceStore {
     }
 
     pub fn save_group(&self, group: StoredGroup) {
+        let Some(group) = sanitize_group(group) else {
+            return;
+        };
         let mut groups = self.groups.borrow_mut();
         if let Some(existing) = groups.iter_mut().find(|item| item.id == group.id) {
             *existing = group;
@@ -250,6 +253,26 @@ impl DeviceStore {
             tracing::error!("could not save device names: {err}");
         }
     }
+}
+
+fn stored_custom_name(name: Option<String>) -> Option<String> {
+    name.and_then(|name| {
+        let cleaned = clean_text(name.trim(), MAX_TEXT_CHARS);
+        if cleaned.is_empty() {
+            None
+        } else {
+            Some(cleaned)
+        }
+    })
+}
+
+fn sanitize_group(mut group: StoredGroup) -> Option<StoredGroup> {
+    group.name = clean_text(&group.name, MAX_TEXT_CHARS);
+    if group.name.is_empty() {
+        return None;
+    }
+    group.icon = normalize_group_icon(&group.icon).to_string();
+    Some(group)
 }
 
 fn sanitize_devices(devices: Vec<StoredDevice>) -> Vec<StoredDevice> {
@@ -282,10 +305,7 @@ fn sanitize_device(device: StoredDevice) -> Option<StoredDevice> {
     }
     Some(StoredDevice {
         id: device.id.trim().to_ascii_lowercase(),
-        custom_name: device
-            .custom_name
-            .map(|name| clean_text(&name, MAX_TEXT_CHARS))
-            .filter(|name| !name.is_empty()),
+        custom_name: stored_custom_name(device.custom_name),
         last_address: addr.to_string(),
         model: clean_text(&device.model, MAX_TEXT_CHARS),
         fw_ver: clean_text(&device.fw_ver, MAX_TEXT_CHARS),
@@ -617,5 +637,89 @@ mod tests {
         assert_eq!(row.icons.len(), VISIBLE_GROUP_ICONS);
         assert_eq!(row.overflow, 3);
         assert_eq!(row.tooltip, names.join("\n"));
+    }
+
+    #[test]
+    fn custom_names_and_group_titles_are_cleaned_on_save() {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!("lumen-store-text-{nanos}.json"));
+        let store = DeviceStore::open(path.clone());
+        store.devices.borrow_mut().push(StoredDevice {
+            id: "0xabc".into(),
+            custom_name: None,
+            last_address: "127.0.0.1:55443".into(),
+            model: "color".into(),
+            fw_ver: "1".into(),
+            support: vec![],
+            last_seen: "now".into(),
+        });
+        store.set_custom_name(
+            "0xabc",
+            Some(format!("Desk\n{}", "x".repeat(80))),
+        );
+        assert_eq!(
+            store.get("0xabc").unwrap().custom_name.as_deref(),
+            Some(&format!("Desk{}", "x".repeat(60)))
+        );
+        assert_eq!(
+            store.get("0xabc").unwrap().custom_name.unwrap().chars().count(),
+            MAX_TEXT_CHARS
+        );
+
+        store.save_group(StoredGroup {
+            id: "g1".into(),
+            name: format!("Bed\n{}", "y".repeat(100)),
+            members: vec![],
+            icon: default_group_icon(),
+        });
+        assert_eq!(store.groups()[0].name.chars().count(), MAX_TEXT_CHARS);
+        assert!(!store.groups()[0].name.chars().any(|c| c.is_control()));
+
+        store.save_group(StoredGroup {
+            id: "g2".into(),
+            name: "   \n\r   ".into(),
+            members: vec![],
+            icon: default_group_icon(),
+        });
+        assert_eq!(store.groups().len(), 1);
+
+        let loaded = DeviceStore::open(path.clone());
+        assert_eq!(loaded.groups()[0].name.chars().count(), MAX_TEXT_CHARS);
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn reopening_sanitizes_poisoned_custom_names() {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!("lumen-store-poison-name-{nanos}.json"));
+        fs::write(
+            &path,
+            serde_json::json!({
+                "version": 2,
+                "devices": [{
+                    "id": "0xabc",
+                    "custom_name": format!("A\n{}", "z".repeat(200)),
+                    "last_address": "127.0.0.1:55443",
+                    "model": "color",
+                    "fw_ver": "1",
+                    "support": [],
+                    "last_seen": "now"
+                }],
+                "groups": []
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let store = DeviceStore::open(path.clone());
+        let name = store.get("0xabc").unwrap().custom_name.unwrap();
+        assert_eq!(name.chars().count(), MAX_TEXT_CHARS);
+        assert!(!name.chars().any(|c| c.is_control()));
+        let _ = fs::remove_file(path);
     }
 }

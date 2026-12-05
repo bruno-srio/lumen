@@ -160,6 +160,13 @@ mod tests {
     }
 
     #[test]
+    fn probe_address_keeps_lan_only_but_allows_explicit_udp_ports() {
+        let odd = parse_probe_address("192.168.1.5:9999").unwrap();
+        assert_eq!(odd.port(), 9999);
+        assert!(parse_probe_address("172.16.0.1:1982").is_some());
+    }
+
+    #[test]
     fn probe_address_rejects_empty_and_public() {
         assert!(parse_probe_address("").is_none());
         assert!(parse_probe_address("   ").is_none());

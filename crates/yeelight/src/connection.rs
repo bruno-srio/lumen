@@ -245,6 +245,15 @@ async fn wait_for_retry(
     }
 }
 
+/// Returns false when the address is outside the LAN control policy.
+fn try_relocate(addr: &mut SocketAddr, new_addr: SocketAddr) -> bool {
+    if !allows_control(new_addr) {
+        return false;
+    }
+    *addr = new_addr;
+    true
+}
+
 /// Returns false when the device task should stop.
 async fn dispatch_waiting(
     cmd: Option<DeviceCommand>,
@@ -255,10 +264,7 @@ async fn dispatch_waiting(
 ) -> bool {
     match cmd {
         None | Some(DeviceCommand::Shutdown) => false,
-        Some(DeviceCommand::Relocate(new_addr)) => {
-            *addr = new_addr;
-            true
-        }
+        Some(DeviceCommand::Relocate(new_addr)) => try_relocate(addr, new_addr),
         Some(DeviceCommand::Retry) => true,
         Some(other) => {
             let _ = apply_user_command(other, caps, scheduler, events).await;
@@ -668,6 +674,16 @@ pub async fn transact(addr: SocketAddr, command: Command) -> Result<String, Erro
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn relocate_honors_control_policy_during_backoff() {
+        let mut addr: SocketAddr = "127.0.0.1:55443".parse().unwrap();
+        assert!(try_relocate(&mut addr, "127.0.0.1:9".parse().unwrap()));
+        assert_eq!(addr, "127.0.0.1:9".parse().unwrap());
+        assert!(!try_relocate(&mut addr, "10.0.0.5:80".parse().unwrap()));
+        assert_eq!(addr, "127.0.0.1:9".parse().unwrap());
+        assert!(!try_relocate(&mut addr, "8.8.8.8:55443".parse().unwrap()));
+    }
 
     #[tokio::test]
     async fn transact_refuses_public_and_nonstandard_ports_before_connect() {
