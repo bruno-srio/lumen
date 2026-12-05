@@ -33,7 +33,9 @@ pub fn parse_probe_address(text: &str) -> Option<SocketAddr> {
         return None;
     };
     match addr {
-        SocketAddr::V4(addr) if is_lan_ipv4(*addr.ip()) => Some(SocketAddr::V4(addr)),
+        SocketAddr::V4(addr) if is_lan_ipv4(*addr.ip()) && addr.port() == DISCOVERY_PORT => {
+            Some(SocketAddr::V4(addr))
+        }
         _ => None,
     }
 }
@@ -160,10 +162,10 @@ mod tests {
     }
 
     #[test]
-    fn probe_address_keeps_lan_only_but_allows_explicit_udp_ports() {
-        let odd = parse_probe_address("192.168.1.5:9999").unwrap();
-        assert_eq!(odd.port(), 9999);
+    fn probe_address_requires_the_yeelight_discovery_port() {
+        assert!(parse_probe_address("192.168.1.5").is_some());
         assert!(parse_probe_address("172.16.0.1:1982").is_some());
+        assert!(parse_probe_address("192.168.1.5:9999").is_none());
     }
 
     #[test]

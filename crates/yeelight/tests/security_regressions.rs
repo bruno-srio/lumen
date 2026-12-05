@@ -5,8 +5,8 @@
 
 use std::net::{Ipv4Addr, SocketAddr};
 use yeelight::{
-    acceptable_id, allows_control, is_lan_ipv4, validate_discovery, MAX_ID_CHARS, MAX_MESSAGE_BYTES,
-    MAX_TRACKED_DEVICES,
+    acceptable_id, allows_control, is_lan_ipv4, validate_discovery, MAX_ID_CHARS,
+    MAX_MESSAGE_BYTES, MAX_TRACKED_DEVICES,
 };
 
 const SAMPLE_RESPONSE: &str = "\
@@ -35,7 +35,10 @@ fn lan_admission_policy_matches_security_doc() {
 #[test]
 fn discovery_rejects_spoofed_location_and_public_senders() {
     let ok = validate_discovery(SAMPLE_RESPONSE, Ipv4Addr::new(192, 168, 1, 20)).unwrap();
-    assert_eq!(ok.location, "192.168.1.20:55443".parse::<SocketAddr>().unwrap());
+    assert_eq!(
+        ok.location,
+        "192.168.1.20:55443".parse::<SocketAddr>().unwrap()
+    );
 
     let mismatched =
         validate_discovery(SAMPLE_RESPONSE, Ipv4Addr::new(192, 168, 1, 99)).unwrap_err();

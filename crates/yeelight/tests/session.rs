@@ -679,11 +679,7 @@ async fn track_rejects_public_ipv4_even_on_the_yeelight_port() {
         .unwrap();
     let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
     while deadline > tokio::time::Instant::now() {
-        if let Ok(Ok(event)) = tokio::time::timeout(
-            Duration::from_millis(200),
-            events.recv(),
-        )
-        .await
+        if let Ok(Ok(event)) = tokio::time::timeout(Duration::from_millis(200), events.recv()).await
         {
             match event {
                 BackendEvent::ConnectionChanged { .. } | BackendEvent::DeviceSeen(_) => {
@@ -825,7 +821,6 @@ async fn discovery_stops_at_the_device_cap() {
 async fn live_session_ignores_a_second_address_until_it_fails() {
     let id = "0x0000000000000d03";
     let sim_a = start_one(id, "Real").await;
-    let sim_b = start_one(id, "Spoof").await;
     let (commands, command_rx) = async_channel::bounded(32);
     let (event_tx, events) = async_channel::bounded(64);
     let manager = tokio::spawn(run_manager(
@@ -833,6 +828,7 @@ async fn live_session_ignores_a_second_address_until_it_fails() {
         event_tx,
         ManagerConfig {
             listen_adverts: false,
+            discovery_port: 0,
             initial_backoff: Duration::from_secs(30),
             max_backoff: Duration::from_secs(30),
             connect_timeout: Duration::from_millis(400),
@@ -874,6 +870,7 @@ async fn live_session_ignores_a_second_address_until_it_fails() {
         .unwrap();
     wait_until_bright(&sim_a, 21).await;
 
+    let sim_b = start_one(id, "Spoof").await;
     commands
         .send(BackendCommand::Probe {
             addr: loopback(sim_b.discovery_addr()),
@@ -909,6 +906,16 @@ async fn live_session_ignores_a_second_address_until_it_fails() {
         })
         .await
         .unwrap();
+
+    let first = tokio::time::timeout(Duration::from_secs(2), events.recv())
+        .await
+        .expect("timed out waiting for an event after relocate probe")
+        .expect("event channel closed");
+    assert!(
+        !matches!(first, BackendEvent::DeviceSeen(_)),
+        "relocate must not emit DeviceSeen from discovery alone: {first:?}"
+    );
+
     wait_for(&events, Duration::from_secs(3), |event| {
         matches!(
             event,
@@ -919,6 +926,24 @@ async fn live_session_ignores_a_second_address_until_it_fails() {
         )
     })
     .await;
+
+    let BackendEvent::DeviceSeen(relocated) = wait_for(&events, Duration::from_secs(3), |event| {
+        matches!(event, BackendEvent::DeviceSeen(_))
+    })
+    .await
+    else {
+        unreachable!()
+    };
+    assert_eq!(relocated.id, info.id);
+    assert_eq!(relocated.name, "Spoof");
+    assert_eq!(
+        relocated.location,
+        std::net::SocketAddr::from((
+            std::net::Ipv4Addr::LOCALHOST,
+            sim_b.bulbs()[0].tcp_addr().port()
+        ))
+    );
+
     commands
         .send(BackendCommand::SetBrightness {
             id: info.id,

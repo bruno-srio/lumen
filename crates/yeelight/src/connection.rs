@@ -246,6 +246,15 @@ async fn wait_for_retry(
 }
 
 /// Returns false when the address is outside the LAN control policy.
+fn summarize_command(body: &str) -> String {
+    const MAX_CHARS: usize = 96;
+    let trimmed = body.trim();
+    if trimmed.chars().count() <= MAX_CHARS {
+        return trimmed.to_string();
+    }
+    trimmed.chars().take(MAX_CHARS).collect::<String>() + "…"
+}
+
 fn try_relocate(addr: &mut SocketAddr, new_addr: SocketAddr) -> bool {
     if !allows_control(new_addr) {
         return false;
@@ -617,7 +626,11 @@ async fn send_command(
     let id = *next_id;
     *next_id = next_id.wrapping_add(1).max(1);
     let bytes = encode_command(id, &command);
-    debug!("send {bytes}");
+    debug!(
+        "send {} bytes to device: {}",
+        bytes.len(),
+        summarize_command(&bytes)
+    );
     if writer.write_all(bytes.as_bytes()).await.is_err() {
         return Err(ServeEnd::Lost(UnavailableReason::Network));
     }

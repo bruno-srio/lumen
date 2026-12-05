@@ -656,16 +656,19 @@ mod tests {
             support: vec![],
             last_seen: "now".into(),
         });
-        store.set_custom_name(
-            "0xabc",
-            Some(format!("Desk\n{}", "x".repeat(80))),
-        );
+        store.set_custom_name("0xabc", Some(format!("Desk\n{}", "x".repeat(80))));
         assert_eq!(
             store.get("0xabc").unwrap().custom_name.as_deref(),
             Some(&format!("Desk{}", "x".repeat(60)))
         );
         assert_eq!(
-            store.get("0xabc").unwrap().custom_name.unwrap().chars().count(),
+            store
+                .get("0xabc")
+                .unwrap()
+                .custom_name
+                .unwrap()
+                .chars()
+                .count(),
             MAX_TEXT_CHARS
         );
 
