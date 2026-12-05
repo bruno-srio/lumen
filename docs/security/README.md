@@ -6,7 +6,7 @@ The records below are kept as they were written. A later review does not replace
 
 ## Application reviews
 
-One assessment, `lumen-973a26da`, covers the LAN input limits in Lumen 0.4.1.
+### Run `lumen-973a26da` (Lumen 0.4.1 LAN input limits)
 
 | Stage | Date | What it is | Result | Report |
 | --- | --- | --- | --- | --- |
@@ -15,6 +15,20 @@ One assessment, `lumen-973a26da`, covers the LAN input limits in Lumen 0.4.1.
 | 3. Independent verification | 2026-12-03 | Re-check of the fixes and the tests, without taking the remediation report as evidence | All five resolved. One new low finding, NEW-001, for control-channel display names | [SECURITY_REAUDIT.md](runs/lumen-973a26da/SECURITY_REAUDIT.md) |
 
 NEW-001 was fixed after that verification. Control-channel names now use the same 64-character cleanup as discovery. See [NEW-001_REMEDIATION.md](runs/lumen-973a26da/NEW-001_REMEDIATION.md). The verification also left these as accepted residuals: a full list of 64 remembered lights, an address change after a session drops, the discovery socket on every interface, floating GitHub Action tags, the privileged Flatpak job, and `--socket=fallback-x11`.
+
+### Run `lumen-2026-12-05` (Lumen 0.4.2 comprehensive assessment)
+
+Full-repository Stage 1 assessment on tree `2c6d40b` (`main`). Twelve new findings (**LUMEN-SEC-001** through **LUMEN-SEC-012**): one medium, five low, six informational; none critical or high. Prior run **lumen-973a26da** mitigations remain in place.
+
+| Stage | Date | What it is | Result | Report |
+| --- | --- | --- | --- | --- |
+| 1. Assessment | 2026-12-05 | Read-only review of LAN control, persistence, UI, dependencies, and CI | 12 findings; highest priority LUMEN-SEC-001 (post-outage id takeover) | [SECURITY_AUDIT.md](runs/lumen-2026-12-05/SECURITY_AUDIT.md) |
+| 2. Remediation | Pending | Fixes for LUMEN-SEC-* per the assessment roadmap | Not started | [REMEDIATION_REPORT.md](runs/lumen-2026-12-05/REMEDIATION_REPORT.md) (placeholder) |
+| 3. Independent verification | — | Re-check after Stage 2 | — | To be added after remediation |
+
+**Cursor workflow:** Stage 1 plan artifact (local, gitignored): `.cursor/plans/lumen_comprehensive_security_assessment_2026-12-05.plan.md`. The committed source of truth for Stage 2 is [runs/lumen-2026-12-05/SECURITY_AUDIT.md](runs/lumen-2026-12-05/SECURITY_AUDIT.md). Run `/security-remediate` against run id `lumen-2026-12-05` to implement fixes and fill in [REMEDIATION_REPORT.md](runs/lumen-2026-12-05/REMEDIATION_REPORT.md).
+
+Work on branch `security-regression-tests` already addresses parts of **LUMEN-SEC-003** and **LUMEN-SEC-011** with regression tests; Stage 2 should mark those findings confirmed/fixed and record any remaining gaps (for example group dialog length limits).
 
 ## Dependency audits
 
