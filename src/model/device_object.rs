@@ -360,13 +360,48 @@ mod tests {
     use super::*;
     use yeelight::ConnectionState;
 
-    fn init() {
-        gtk::init().expect("gtk");
+    /// GTK allows `init` on one thread only. Cargo runs these tests in parallel,
+    /// so every GTK assertion has to hop onto that same thread.
+    fn with_gtk(body: impl FnOnce() + Send + 'static) {
+        use std::sync::mpsc::{self, Sender};
+        use std::sync::OnceLock;
+        use std::thread;
+
+        static QUEUE: OnceLock<Sender<Box<dyn FnOnce() + Send>>> = OnceLock::new();
+        let queue = QUEUE.get_or_init(|| {
+            let (tx, rx) = mpsc::channel::<Box<dyn FnOnce() + Send>>();
+            thread::Builder::new()
+                .name("lumen-gtk-tests".into())
+                .spawn(move || {
+                    gtk::init().expect("gtk");
+                    while let Ok(job) = rx.recv() {
+                        job();
+                    }
+                })
+                .expect("gtk test thread");
+            tx
+        });
+        let (done_tx, done_rx) = mpsc::channel();
+        queue
+            .send(Box::new(move || {
+                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(body));
+                let _ = done_tx.send(result);
+            }))
+            .expect("gtk test thread exited");
+        match done_rx.recv().expect("gtk test thread dropped the result") {
+            Ok(()) => {}
+            Err(payload) => std::panic::resume_unwind(payload),
+        }
     }
 
     #[test]
     fn status_describes_power_effects_and_failures() {
-        init();
+        with_gtk(|| {
+            status_describes_power_effects_and_failures_body();
+        });
+    }
+
+    fn status_describes_power_effects_and_failures_body() {
         let device = DeviceObject::new("0xabc");
         device.set_capabilities(&Capabilities::from_support(
             &["set_power".into(), "set_bright".into(), "set_ct_abx".into()],
@@ -397,11 +432,18 @@ mod tests {
         assert!(device.status_text().contains("LAN Control"));
         device.set_connection(&ConnectionState::Unavailable(UnavailableReason::StuckQuota));
         assert!(device.status_text().contains("wall switch"));
+        device.set_connection(&ConnectionState::Unavailable(UnavailableReason::SyncFailed));
+        assert!(device.status_text().contains("confirm its state"));
     }
 
     #[test]
     fn bulb_name_from_state_respects_the_protocol_text_cap() {
-        init();
+        with_gtk(|| {
+            bulb_name_from_state_respects_the_protocol_text_cap_body();
+        });
+    }
+
+    fn bulb_name_from_state_respects_the_protocol_text_cap_body() {
         let device = DeviceObject::new("0xabc");
         device.set_model("color");
         let long = "n".repeat(200);
