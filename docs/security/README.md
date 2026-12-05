@@ -24,7 +24,7 @@ Full-repository Stage 1 assessment on tree `2c6d40b` (`main`). Twelve new findin
 | --- | --- | --- | --- | --- |
 | 1. Assessment | 2026-12-05 | Read-only review of LAN control, persistence, UI, dependencies, and CI | 12 findings; highest priority LUMEN-SEC-001 (post-outage id takeover) | [SECURITY_AUDIT.md](runs/lumen-2026-12-05/SECURITY_AUDIT.md) |
 | 2. Remediation | 2026-12-05 | Fixes for LUMEN-SEC-* per the assessment roadmap | SEC-001 mitigated; SEC-003/006/008/010/011/012 addressed or partial; SEC-002/004/005/007/009 deferred — see report | [REMEDIATION_REPORT.md](runs/lumen-2026-12-05/REMEDIATION_REPORT.md) |
-| 3. Independent verification | — | Re-check after Stage 2 | Not started | To be added after remediation |
+| 3. Independent verification | 2026-12-05 | Re-check after Stage 2 on tree `a5123a3` | SEC-001 partially resolved; SEC-003/006/010/011 resolved; NEW-001/NEW-002 noted | [SECURITY_REAUDIT.md](runs/lumen-2026-12-05/SECURITY_REAUDIT.md) |
 
 **Cursor workflow:** Stage 1 plan artifact (local, gitignored): `.cursor/plans/lumen_comprehensive_security_assessment_2026-12-05.plan.md`. The committed source of truth for Stage 2 is [runs/lumen-2026-12-05/SECURITY_AUDIT.md](runs/lumen-2026-12-05/SECURITY_AUDIT.md). Run `/security-remediate` against run id `lumen-2026-12-05` to implement fixes and fill in [REMEDIATION_REPORT.md](runs/lumen-2026-12-05/REMEDIATION_REPORT.md).
 
