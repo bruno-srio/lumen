@@ -351,6 +351,7 @@ fn reason_text(reason: UnavailableReason) -> String {
         UnavailableReason::StuckQuota => {
             gettext("Not responding — turn the light off and on at the wall switch.")
         }
+        UnavailableReason::SyncFailed => gettext("The light did not confirm its state."),
     }
 }
 

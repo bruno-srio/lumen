@@ -88,6 +88,12 @@ impl Scheduler {
         self.immediate.push_back(command);
     }
 
+    /// Drop commands queued for a session that never verified its address.
+    pub fn clear(&mut self) {
+        self.pending.clear();
+        self.immediate.clear();
+    }
+
     pub fn note_sent(&mut self, now: Instant) {
         self.sent_at.push_back(now);
     }

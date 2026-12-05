@@ -14,7 +14,7 @@ The protocol suite covers message parsing, capability detection, the command sch
 
 ### Security regression tests
 
-LAN admission rules, discovery validation, device caps, relocate behavior, and poisoned `devices.json` rows have dedicated automated coverage. The integration file `crates/yeelight/tests/security_regressions.rs` pins the constants and policies from [SECURITY.md](SECURITY.md). Session tests in `crates/yeelight/tests/session.rs` exercise live TCP paths (caps, disallowed ports, address hold while online). The `lumen` crate tests in `src/store.rs` and `src/model/device_object.rs` verify that user-visible names stay bounded when data is saved or applied to a card. Run `cargo test -p yeelight -p yeelight-sim` and `cargo test -p lumen` after security changes.
+LAN admission rules, discovery validation, device caps, relocate behavior, failed property sync, and poisoned `devices.json` rows have dedicated automated coverage. The integration file `crates/yeelight/tests/security_regressions.rs` pins the constants and policies from [SECURITY.md](SECURITY.md). Session tests in `crates/yeelight/tests/session.rs` record live TCP event order, including `DeviceSeen` relative to a property read, and a sync that fails closed. The `lumen` crate tests in `src/store.rs` and `src/model/device_object.rs` verify that user-visible names stay bounded when data is saved or applied to a card. Run `cargo test -p yeelight -p yeelight-sim` and `cargo test -p lumen` after security changes.
 
 ## Simulator
 

@@ -770,7 +770,7 @@ impl Window {
             if let Some(store) = window.imp().store.get() {
                 store.set_custom_name(&id, custom);
             }
-            if save_on_bulb && trimmed.is_ascii() {
+            if save_on_bulb && trimmed.is_ascii() && window.device_online(&id) {
                 device.set_bulb_name(trimmed.clone());
                 device.recompute_name();
                 if let Some(backend) = window.imp().backend.get() {

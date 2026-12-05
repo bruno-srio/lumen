@@ -144,9 +144,11 @@ pub enum BackendEvent {
 struct Running {
     tx: mpsc::Sender<DeviceCommand>,
     addr: SocketAddr,
+    /// Last socket whose `get_prop` returned power or brightness.
+    verified: Option<SocketAddr>,
     /// While set, an advertisement must not move this device to another address.
     hold_address: bool,
-    /// After a relocate, defer `DeviceSeen` until the control session is online.
+    /// Advertisement for an address that has not completed a property sync.
     pending_seen: Option<DiscoveryInfo>,
 }
 
@@ -290,15 +292,24 @@ pub async fn run(
             Some((id, event)) = device_rx.recv() => {
                 let pending_seen = if let Some(running) = devices.get_mut(&id) {
                     match &event {
+                        DeviceEvent::Synchronized(addr) => {
+                            running.hold_address = true;
+                            if running.addr == *addr {
+                                running.verified = Some(*addr);
+                                running
+                                    .pending_seen
+                                    .take()
+                                    .filter(|info| info.location == *addr)
+                            } else {
+                                None
+                            }
+                        }
                         DeviceEvent::Connection(ConnectionState::Online) => {
                             running.hold_address = true;
-                            running
-                                .pending_seen
-                                .take_if(|info| info.location == running.addr)
+                            None
                         }
                         DeviceEvent::Connection(ConnectionState::Unavailable(_)) => {
                             running.hold_address = false;
-                            running.pending_seen = None;
                             None
                         }
                         _ => None,
@@ -306,13 +317,18 @@ pub async fn run(
                 } else {
                     None
                 };
-                let mapped = match event {
-                    DeviceEvent::Connection(state) => BackendEvent::ConnectionChanged { id, state },
-                    DeviceEvent::State(state) => BackendEvent::StateChanged { id, state },
-                    DeviceEvent::Failed(reason) => BackendEvent::CommandFailed { id, reason },
+                let forward = match event {
+                    DeviceEvent::Synchronized(_) => None,
+                    DeviceEvent::Connection(state) => {
+                        Some(BackendEvent::ConnectionChanged { id, state })
+                    }
+                    DeviceEvent::State(state) => Some(BackendEvent::StateChanged { id, state }),
+                    DeviceEvent::Failed(reason) => Some(BackendEvent::CommandFailed { id, reason }),
                 };
-                if events.send(mapped).await.is_err() {
-                    break;
+                if let Some(mapped) = forward {
+                    if events.send(mapped).await.is_err() {
+                        break;
+                    }
                 }
                 if let Some(info) = pending_seen {
                     let _ = events.send(BackendEvent::DeviceSeen(info)).await;
@@ -385,13 +401,6 @@ fn ensure_device(
                 debug!("keeping {id} on {} and ignoring {addr}", existing.addr);
                 return false;
             }
-            if existing.pending_seen.is_some() {
-                debug!(
-                    "keeping {id} on {} until sync completes and ignoring {addr}",
-                    existing.addr
-                );
-                return false;
-            }
             if existing.tx.try_send(DeviceCommand::Relocate(addr)).is_err() {
                 return false;
             }
@@ -401,7 +410,7 @@ fn ensure_device(
             let _ = existing.tx.try_send(DeviceCommand::SetCapabilities(caps));
             return false;
         }
-        if existing.pending_seen.is_some() {
+        if existing.verified != Some(addr) || existing.pending_seen.is_some() {
             existing.pending_seen = Some(info.clone());
             let _ = existing.tx.try_send(DeviceCommand::SetCapabilities(caps));
             return false;
@@ -434,6 +443,7 @@ fn ensure_device(
         Running {
             tx,
             addr,
+            verified: None,
             hold_address: true,
             pending_seen: None,
         },

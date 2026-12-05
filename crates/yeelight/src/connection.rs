@@ -25,6 +25,8 @@ pub enum UnavailableReason {
     Network,
     Closed,
     StuckQuota,
+    /// The TCP session answered, but the initial `get_prop` did not verify it.
+    SyncFailed,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -75,6 +77,11 @@ pub enum DeviceEvent {
     Connection(ConnectionState),
     State(LightState),
     Failed(FailReason),
+    /// `get_prop` returned power or brightness from this socket.
+    ///
+    /// This verifies the connected address. It is separate from [`ConnectionState::Online`],
+    /// which only means the session may carry commands.
+    Synchronized(SocketAddr),
 }
 
 #[derive(Clone, Debug)]
@@ -309,6 +316,7 @@ async fn connect_and_serve(
     let mut reader = BufReader::new(reader);
     let mut inflight: Option<Inflight> = None;
     let mut online = false;
+    let mut synced = false;
 
     if let Err(end) = send_command(
         &mut writer,
@@ -337,7 +345,7 @@ async fn connect_and_serve(
             }
         }
 
-        if inflight.is_none() {
+        if inflight.is_none() && synced {
             match scheduler.poll(Instant::now()) {
                 PollAction::Send(channel, command) => {
                     if let Err(end) = send_command(
@@ -382,13 +390,15 @@ async fn connect_and_serve(
                 return ServeEnd::Lost(UnavailableReason::Timeout);
             }
             deadline.saturating_duration_since(now)
-        } else {
+        } else if synced {
             match scheduler.poll(Instant::now()) {
                 PollAction::Wait(duration) => duration,
                 PollAction::Send(_, _) | PollAction::SendImmediate(_) | PollAction::Idle => {
                     Duration::from_secs(3600)
                 }
             }
+        } else {
+            Duration::from_secs(3600)
         };
 
         tokio::select! {
@@ -400,9 +410,23 @@ async fn connect_and_serve(
                         return ServeEnd::Lost(UnavailableReason::Network);
                     }
                     Ok(LineRead::Line(text)) => {
-                        match handle_line(&text, &mut inflight, scheduler, events, &mut online).await {
+                        match handle_line(
+                            &text,
+                            &mut inflight,
+                            scheduler,
+                            events,
+                            &mut online,
+                            &mut synced,
+                            addr,
+                        )
+                        .await
+                        {
                             LineEffect::Continue => {}
                             LineEffect::Stuck => return ServeEnd::Stuck,
+                            LineEffect::SyncRejected => {
+                                scheduler.clear();
+                                return ServeEnd::Lost(UnavailableReason::SyncFailed);
+                            }
                         }
                     }
                     Err(err) => {
@@ -535,6 +559,8 @@ fn color_command(update: ColorUpdate, caps: &Capabilities) -> Option<Command> {
 enum LineEffect {
     Continue,
     Stuck,
+    /// The initial property read failed. The socket must close.
+    SyncRejected,
 }
 
 async fn handle_line(
@@ -543,6 +569,8 @@ async fn handle_line(
     scheduler: &mut Scheduler,
     events: &mpsc::Sender<DeviceEvent>,
     online: &mut bool,
+    synced: &mut bool,
+    addr: SocketAddr,
 ) -> LineEffect {
     let incoming = match parse_incoming(line) {
         Ok(incoming) => incoming,
@@ -553,7 +581,9 @@ async fn handle_line(
     };
     match incoming {
         Incoming::Notification(state) => {
-            let _ = events.send(DeviceEvent::State(state)).await;
+            if *synced {
+                let _ = events.send(DeviceEvent::State(state)).await;
+            }
             LineEffect::Continue
         }
         Incoming::Result { id, result } => {
@@ -565,22 +595,13 @@ async fn handle_line(
                 *inflight = Some(current);
                 return LineEffect::Continue;
             }
-            let is_sync = matches!(current.command, Command::GetProp { .. });
+            if !*synced {
+                return finish_sync(current, result, scheduler, events, online, synced, addr).await;
+            }
             match result {
-                Ok(values) => {
+                Ok(_) => {
                     scheduler.on_success();
-                    if is_sync {
-                        if let Some(names) = current.command.prop_names() {
-                            let mut state = LightState::default();
-                            state.apply_values(names, &values);
-                            if sync_establishes_session(&state) {
-                                let _ = events.send(DeviceEvent::State(state)).await;
-                                announce_online(events, online).await;
-                            }
-                        }
-                    } else {
-                        announce_online(events, online).await;
-                    }
+                    announce_online(events, online).await;
                     LineEffect::Continue
                 }
                 Err(device_error) => {
@@ -593,24 +614,49 @@ async fn handle_line(
                         if scheduler.is_stuck(now) {
                             return LineEffect::Stuck;
                         }
-                        if !is_sync {
-                            announce_online(events, online).await;
-                        }
+                        announce_online(events, online).await;
                         return LineEffect::Continue;
                     }
-                    if !is_sync {
-                        let _ = events
-                            .send(DeviceEvent::Failed(FailReason::Rejected(
-                                device_error.message,
-                            )))
-                            .await;
-                        announce_online(events, online).await;
-                    }
+                    let _ = events
+                        .send(DeviceEvent::Failed(FailReason::Rejected(
+                            device_error.message,
+                        )))
+                        .await;
+                    announce_online(events, online).await;
                     LineEffect::Continue
                 }
             }
         }
     }
+}
+
+/// A property read verifies the socket. Any other result before that closes it.
+async fn finish_sync(
+    current: Inflight,
+    result: Result<Vec<serde_json::Value>, crate::error::DeviceError>,
+    scheduler: &mut Scheduler,
+    events: &mpsc::Sender<DeviceEvent>,
+    online: &mut bool,
+    synced: &mut bool,
+    addr: SocketAddr,
+) -> LineEffect {
+    let Ok(values) = result else {
+        return LineEffect::SyncRejected;
+    };
+    let Some(names) = current.command.prop_names() else {
+        return LineEffect::SyncRejected;
+    };
+    let mut state = LightState::default();
+    state.apply_values(names, &values);
+    if !sync_establishes_session(&state) {
+        return LineEffect::SyncRejected;
+    }
+    scheduler.on_success();
+    *synced = true;
+    let _ = events.send(DeviceEvent::State(state)).await;
+    let _ = events.send(DeviceEvent::Synchronized(addr)).await;
+    announce_online(events, online).await;
+    LineEffect::Continue
 }
 
 fn sync_establishes_session(state: &LightState) -> bool {
@@ -731,6 +777,10 @@ mod tests {
         assert!(!sync_establishes_session(&LightState::default()));
         assert!(sync_establishes_session(&LightState {
             power: Some(true),
+            ..LightState::default()
+        }));
+        assert!(sync_establishes_session(&LightState {
+            bright: Some(10),
             ..LightState::default()
         }));
     }

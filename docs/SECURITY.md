@@ -22,7 +22,7 @@ Yeelight states that device security in this mode depends on the network. Keep l
 - It closes a control connection that sends a message longer than 8 KB.
 - It remembers at most 64 lights. A saved list longer than that is trimmed when Lumen starts.
 - It does not move a light that is currently connected when another announcement claims that light's id. A new address is used only after the current connection fails, which is how a light is found again after its address changes.
-- When a light moves to a new address after a failed session, Lumen does not save that address or refresh the card from discovery until a control connection to the new endpoint completes an initial property read (`get_prop`) that returns usable power or brightness values.
+- When a light moves to a new address after a failed session, Lumen does not save that address or refresh the card from discovery until a control connection to the new endpoint completes an initial property read (`get_prop`) that returns usable power or brightness values. A later command result, a rename, or a property notification does not substitute for that read. If the read fails, Lumen closes the socket, marks the light unavailable, and can follow another advertisement without restarting.
 
 These checks do not stop an attacker who is already on the LAN. They can still spoof both the source address and the message, and they can still claim a light whose connection is down before Lumen has verified the new endpoint.
 
