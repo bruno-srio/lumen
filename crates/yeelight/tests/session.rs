@@ -906,6 +906,12 @@ async fn live_session_ignores_a_second_address_until_it_fails() {
         })
         .await
         .unwrap();
+    commands
+        .send(BackendCommand::Probe {
+            addr: loopback(sim_b.discovery_addr()),
+        })
+        .await
+        .unwrap();
 
     let first = tokio::time::timeout(Duration::from_secs(2), events.recv())
         .await

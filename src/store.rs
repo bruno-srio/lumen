@@ -268,6 +268,7 @@ fn stored_custom_name(name: Option<String>) -> Option<String> {
 
 fn sanitize_group(mut group: StoredGroup) -> Option<StoredGroup> {
     group.name = clean_text(&group.name, MAX_TEXT_CHARS);
+    group.name = group.name.trim().to_string();
     if group.name.is_empty() {
         return None;
     }
@@ -657,9 +658,10 @@ mod tests {
             last_seen: "now".into(),
         });
         store.set_custom_name("0xabc", Some(format!("Desk\n{}", "x".repeat(80))));
+        let expected = format!("Desk{}", "x".repeat(60));
         assert_eq!(
             store.get("0xabc").unwrap().custom_name.as_deref(),
-            Some(&format!("Desk{}", "x".repeat(60)))
+            Some(expected.as_str())
         );
         assert_eq!(
             store

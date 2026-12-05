@@ -292,10 +292,13 @@ pub async fn run(
                     match &event {
                         DeviceEvent::Connection(ConnectionState::Online) => {
                             running.hold_address = true;
-                            running.pending_seen.take()
+                            running
+                                .pending_seen
+                                .take_if(|info| info.location == running.addr)
                         }
                         DeviceEvent::Connection(ConnectionState::Unavailable(_)) => {
                             running.hold_address = false;
+                            running.pending_seen = None;
                             None
                         }
                         _ => None,
@@ -382,11 +385,23 @@ fn ensure_device(
                 debug!("keeping {id} on {} and ignoring {addr}", existing.addr);
                 return false;
             }
+            if existing.pending_seen.is_some() {
+                debug!(
+                    "keeping {id} on {} until sync completes and ignoring {addr}",
+                    existing.addr
+                );
+                return false;
+            }
             if existing.tx.try_send(DeviceCommand::Relocate(addr)).is_err() {
                 return false;
             }
             existing.addr = addr;
-            existing.hold_address = false;
+            existing.hold_address = true;
+            existing.pending_seen = Some(info.clone());
+            let _ = existing.tx.try_send(DeviceCommand::SetCapabilities(caps));
+            return false;
+        }
+        if existing.pending_seen.is_some() {
             existing.pending_seen = Some(info.clone());
             let _ = existing.tx.try_send(DeviceCommand::SetCapabilities(caps));
             return false;
@@ -419,7 +434,7 @@ fn ensure_device(
         Running {
             tx,
             addr,
-            hold_address: false,
+            hold_address: true,
             pending_seen: None,
         },
     );

@@ -573,10 +573,14 @@ async fn handle_line(
                         if let Some(names) = current.command.prop_names() {
                             let mut state = LightState::default();
                             state.apply_values(names, &values);
-                            let _ = events.send(DeviceEvent::State(state)).await;
+                            if sync_establishes_session(&state) {
+                                let _ = events.send(DeviceEvent::State(state)).await;
+                                announce_online(events, online).await;
+                            }
                         }
+                    } else {
+                        announce_online(events, online).await;
                     }
-                    announce_online(events, online).await;
                     LineEffect::Continue
                 }
                 Err(device_error) => {
@@ -589,20 +593,28 @@ async fn handle_line(
                         if scheduler.is_stuck(now) {
                             return LineEffect::Stuck;
                         }
-                        announce_online(events, online).await;
+                        if !is_sync {
+                            announce_online(events, online).await;
+                        }
                         return LineEffect::Continue;
                     }
-                    let _ = events
-                        .send(DeviceEvent::Failed(FailReason::Rejected(
-                            device_error.message,
-                        )))
-                        .await;
-                    announce_online(events, online).await;
+                    if !is_sync {
+                        let _ = events
+                            .send(DeviceEvent::Failed(FailReason::Rejected(
+                                device_error.message,
+                            )))
+                            .await;
+                        announce_online(events, online).await;
+                    }
                     LineEffect::Continue
                 }
             }
         }
     }
+}
+
+fn sync_establishes_session(state: &LightState) -> bool {
+    state.power.is_some() || state.bright.is_some()
 }
 
 async fn announce_online(events: &mpsc::Sender<DeviceEvent>, online: &mut bool) {
@@ -712,5 +724,14 @@ mod tests {
             .await
             .unwrap_err();
         assert!(matches!(err, Error::Io(_)));
+    }
+
+    #[test]
+    fn sync_establishes_session_requires_power_or_brightness() {
+        assert!(!sync_establishes_session(&LightState::default()));
+        assert!(sync_establishes_session(&LightState {
+            power: Some(true),
+            ..LightState::default()
+        }));
     }
 }
