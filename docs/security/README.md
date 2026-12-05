@@ -22,6 +22,7 @@ NEW-001 is still open. The verification also left these as accepted residuals: a
 
 | Date | Warnings | Categories | Remediation status | Report |
 | --- | --- | --- | --- | --- |
-| 2026-12-03 | 5 | 3 unmaintained (`zbus_names`, `zvariant`, `zvariant_derive`), 1 unsound (`gettext-rs`), 1 yanked (`pin-project-lite`). No vulnerability errors. Exit code 0. | All five still open. `gettext-rs` 0.8.0 and `pin-project-lite` 0.2.19 exist and are not in the lockfile. The three zbus crates have no patched release. | [CARGO_AUDIT.md](dependency-audits/2026-12-03/CARGO_AUDIT.md) |
+| 2026-12-04 23:39 UTC | 5 | 3 unmaintained (`zbus_names`, `zvariant`, `zvariant_derive`), 1 unsound (`gettext-rs`), 1 yanked (`pin-project-lite`). No vulnerability errors. Exit code 0. | All five still open. Same locked versions as 2026-12-03. Planning only; nothing remediated. Highest planned priority is P2. | [CARGO_AUDIT.md](dependency-audits/2026-12-04-233924/CARGO_AUDIT.md), [REMEDIATION_PLAN.md](dependency-audits/2026-12-04-233924/REMEDIATION_PLAN.md) |
+| 2026-12-03 | 5 | 3 unmaintained (`zbus_names`, `zvariant`, `zvariant_derive`), 1 unsound (`gettext-rs`), 1 yanked (`pin-project-lite`). No vulnerability errors. Exit code 0. | All five still open at the time of that record. `gettext-rs` 0.8.0 and `pin-project-lite` 0.2.19 exist and are not in the lockfile. The three zbus crates have no patched release. Recommendations are in that report; it has no separate remediation plan. | [CARGO_AUDIT.md](dependency-audits/2026-12-03/CARGO_AUDIT.md) |
 
-The original scanner text for that run is [cargo-audit-output.txt](dependency-audits/2026-12-03/cargo-audit-output.txt).
+The original scanner text for the 2026-12-04 run is [cargo-audit-output.txt](dependency-audits/2026-12-04-233924/cargo-audit-output.txt). The original scanner text for the 2026-12-03 run is [cargo-audit-output.txt](dependency-audits/2026-12-03/cargo-audit-output.txt).
