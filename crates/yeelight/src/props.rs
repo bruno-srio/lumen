@@ -1,3 +1,4 @@
+use crate::limits::{clean_text, MAX_TEXT_CHARS};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::fmt;
@@ -155,7 +156,12 @@ impl LightState {
                     self.sat = Some(value.min(100));
                 }
             }
-            "name" => self.name = Some(raw.to_string()),
+            "name" => {
+                let cleaned = clean_text(raw, MAX_TEXT_CHARS);
+                if !cleaned.is_empty() {
+                    self.name = Some(cleaned);
+                }
+            }
             "flowing" => match raw {
                 "1" => self.flowing = Some(true),
                 "0" => self.flowing = Some(false),
@@ -205,6 +211,7 @@ pub const SYNC_PROPS: &[&str] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::limits::MAX_TEXT_CHARS;
     use serde_json::json;
 
     #[test]
@@ -236,5 +243,27 @@ mod tests {
         assert_eq!(state.bright, Some(40));
         assert_eq!(state.color_mode, Some(ColorMode::Rgb));
         assert_eq!(state.rgb, Some(16_711_680));
+    }
+
+    #[test]
+    fn control_channel_name_is_capped_like_discovery() {
+        let mut state = LightState::default();
+        let long = "n".repeat(200) + "\n";
+        let mut map = serde_json::Map::new();
+        map.insert("name".into(), json!(long));
+        state.apply_map(&map);
+        let stored = state.name.as_deref().expect("notification name");
+        assert_eq!(stored.chars().count(), MAX_TEXT_CHARS);
+        assert!(stored.chars().all(|character| !character.is_control()));
+        assert_eq!(stored, "n".repeat(MAX_TEXT_CHARS));
+
+        let names = vec!["name".to_string()];
+        state.apply_values(&names, &[json!("Kitchen 12")]);
+        assert_eq!(state.name.as_deref(), Some("Kitchen 12"));
+
+        let mut only_control = serde_json::Map::new();
+        only_control.insert("name".into(), json!("\n"));
+        state.apply_map(&only_control);
+        assert_eq!(state.name.as_deref(), Some("Kitchen 12"));
     }
 }

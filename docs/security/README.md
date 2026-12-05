@@ -14,7 +14,7 @@ One assessment, `lumen-973a26da`, covers the LAN input limits in Lumen 0.4.1.
 | 2. Remediation | Same run | Fixes for those five findings | All five confirmed and changed in tree `53c17c0` | [REMEDIATION_REPORT.md](runs/lumen-973a26da/REMEDIATION_REPORT.md) |
 | 3. Independent verification | 2026-12-03 | Re-check of the fixes and the tests, without taking the remediation report as evidence | All five resolved. One new low finding, NEW-001, for control-channel display names | [SECURITY_REAUDIT.md](runs/lumen-973a26da/SECURITY_REAUDIT.md) |
 
-NEW-001 is still open. The verification also left these as accepted residuals: a full list of 64 remembered lights, an address change after a session drops, the discovery socket on every interface, floating GitHub Action tags, the privileged Flatpak job, and `--socket=fallback-x11`.
+NEW-001 was fixed after that verification. Control-channel names now use the same 64-character cleanup as discovery. See [NEW-001_REMEDIATION.md](runs/lumen-973a26da/NEW-001_REMEDIATION.md). The verification also left these as accepted residuals: a full list of 64 remembered lights, an address change after a session drops, the discovery socket on every interface, floating GitHub Action tags, the privileged Flatpak job, and `--socket=fallback-x11`.
 
 ## Dependency audits
 
