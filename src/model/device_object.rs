@@ -358,41 +358,8 @@ fn reason_text(reason: UnavailableReason) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::gtk_tests::with_gtk;
     use yeelight::ConnectionState;
-
-    /// GTK allows `init` on one thread only. Cargo runs these tests in parallel,
-    /// so every GTK assertion has to hop onto that same thread.
-    fn with_gtk(body: impl FnOnce() + Send + 'static) {
-        use std::sync::mpsc::{self, Sender};
-        use std::sync::OnceLock;
-        use std::thread;
-
-        static QUEUE: OnceLock<Sender<Box<dyn FnOnce() + Send>>> = OnceLock::new();
-        let queue = QUEUE.get_or_init(|| {
-            let (tx, rx) = mpsc::channel::<Box<dyn FnOnce() + Send>>();
-            thread::Builder::new()
-                .name("lumen-gtk-tests".into())
-                .spawn(move || {
-                    gtk::init().expect("gtk");
-                    while let Ok(job) = rx.recv() {
-                        job();
-                    }
-                })
-                .expect("gtk test thread");
-            tx
-        });
-        let (done_tx, done_rx) = mpsc::channel();
-        queue
-            .send(Box::new(move || {
-                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(body));
-                let _ = done_tx.send(result);
-            }))
-            .expect("gtk test thread exited");
-        match done_rx.recv().expect("gtk test thread dropped the result") {
-            Ok(()) => {}
-            Err(payload) => std::panic::resume_unwind(payload),
-        }
-    }
 
     #[test]
     fn status_describes_power_effects_and_failures() {

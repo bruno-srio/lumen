@@ -8,6 +8,9 @@ mod portals;
 mod store;
 mod widgets;
 
+#[cfg(test)]
+mod gtk_tests;
+
 use gettextrs::{bind_textdomain_codeset, bindtextdomain, setlocale, textdomain, LocaleCategory};
 use std::path::Path;
 use tracing_subscriber::EnvFilter;
