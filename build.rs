@@ -28,27 +28,65 @@ fn main() {
         PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
     require_local_resources(&manifest_dir);
     let widgets = manifest_dir.join("src/widgets");
-    let status = Command::new("blueprint-compiler")
-        .current_dir(&widgets)
-        .arg("batch-compile")
-        .arg(&ui_dir)
-        .arg(".")
-        .args(inputs)
-        .status()
-        .unwrap_or_else(|err| {
-            panic!(
-                "blueprint-compiler is required to build the interface ({err}). \
-                 Install the blueprint-compiler package."
-            )
-        });
-    if !status.success() {
-        panic!("blueprint-compiler failed");
-    }
+    compile_blueprint(&widgets, &ui_dir, &inputs);
 
     glib_build_tools::compile_resources(
         &[ui_dir.to_str().expect("utf-8"), "data/resources"],
         "data/resources/resources.gresource.xml",
         "lumen.gresource",
+    );
+}
+
+fn compile_blueprint(widgets: &std::path::Path, ui_dir: &std::path::Path, inputs: &[&str]) {
+    let run = Command::new("blueprint-compiler")
+        .current_dir(widgets)
+        .arg("batch-compile")
+        .arg(ui_dir)
+        .arg(".")
+        .args(inputs)
+        .status();
+    match run {
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => missing_blueprint_compiler(),
+        Err(err) => {
+            eprintln!("blueprint-compiler could not be started ({err}).");
+            eprintln_setup_hint();
+            std::process::exit(1);
+        }
+        Ok(status) if status.success() => {}
+        Ok(status) => {
+            eprintln!("blueprint-compiler failed while compiling src/widgets ({status}).");
+            eprintln!("Its messages are above.");
+            std::process::exit(1);
+        }
+    }
+}
+
+fn missing_blueprint_compiler() -> ! {
+    eprintln!(
+        "\
+blueprint-compiler was not found on PATH, so the .blp interface cannot be compiled.
+
+Lumen compiles src/widgets/*.blp while Cargo builds the app. GTK, libadwaita, and
+blueprint-compiler live in the yeelight-dev Toolbox on this project, not on the host.
+A host `cargo check`, including rust-analyzer when it does not use scripts/ra-check.sh,
+stops here.
+
+From the repository root:
+  ./scripts/lumen check
+  ./scripts/lumen dev
+
+If the container does not exist yet:
+  ./scripts/lumen bootstrap"
+    );
+    std::process::exit(1);
+}
+
+fn eprintln_setup_hint() {
+    eprintln!(
+        "\
+From the repository root, ./scripts/lumen check uses the yeelight-dev Toolbox when the
+host does not have GTK and blueprint-compiler. Create that container with
+./scripts/lumen bootstrap."
     );
 }
 
