@@ -1,0 +1,29 @@
+{
+  "rust-analyzer.check.overrideCommand": [
+    "toolbox",
+    "run",
+    "-c",
+    "yeelight-dev",
+    "--",
+    "cargo",
+    "check",
+    "--workspace",
+    "--all-targets",
+    "--message-format=json",
+    "--keep-going"
+  ],
+  "rust-analyzer.cargo.buildScripts.overrideCommand": [
+    "toolbox",
+    "run",
+    "-c",
+    "yeelight-dev",
+    "--",
+    "cargo",
+    "check",
+    "--quiet",
+    "--workspace",
+    "--all-targets",
+    "--message-format=json",
+    "--keep-going"
+  ]
+}
