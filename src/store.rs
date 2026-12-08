@@ -13,22 +13,11 @@ use yeelight::{
 use crate::config::APP_ID;
 use crate::group_icons::{default_group_icon, normalize_group_icon};
 
-/// Icons drawn on a light card before the overflow count.
-pub const VISIBLE_GROUP_ICONS: usize = 3;
-
 /// One group a light belongs to, in the order groups are saved.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GroupMark {
     pub icon: String,
     pub name: String,
-}
-
-/// What the light card draws for a membership list. Empty means the card shows "No group".
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct GroupRow {
-    pub icons: Vec<GroupMark>,
-    pub overflow: usize,
-    pub tooltip: String,
 }
 
 /// Every group that lists `device_id`, in saved order. A group id is returned once.
@@ -48,20 +37,6 @@ pub fn groups_containing(groups: &[StoredGroup], device_id: &str) -> Vec<GroupMa
         });
     }
     marks
-}
-
-/// The icons, overflow count, and full name list for a card. Does not drop names from the tooltip.
-pub fn present_group_row(groups: &[GroupMark]) -> GroupRow {
-    let visible = VISIBLE_GROUP_ICONS.min(groups.len());
-    GroupRow {
-        icons: groups[..visible].to_vec(),
-        overflow: groups.len() - visible,
-        tooltip: groups
-            .iter()
-            .map(|group| group.name.as_str())
-            .collect::<Vec<_>>()
-            .join("\n"),
-    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -508,46 +483,6 @@ mod tests {
         assert_eq!(marks[0].icon, "lumen-home-symbolic");
     }
 
-    fn marks(names: &[&str]) -> Vec<GroupMark> {
-        names
-            .iter()
-            .map(|name| GroupMark {
-                icon: "lumen-lamp-symbolic".into(),
-                name: (*name).into(),
-            })
-            .collect()
-    }
-
-    #[test]
-    fn no_groups_leave_the_row_empty() {
-        let row = present_group_row(&[]);
-        assert!(row.icons.is_empty());
-        assert_eq!(row.overflow, 0);
-        assert!(row.tooltip.is_empty());
-    }
-
-    #[test]
-    fn three_groups_show_every_icon_and_no_overflow() {
-        let row = present_group_row(&marks(&["Room", "Bed", "Desk"]));
-        assert_eq!(row.icons.len(), 3);
-        assert_eq!(row.overflow, 0);
-        assert_eq!(row.tooltip, "Room\nBed\nDesk");
-    }
-
-    #[test]
-    fn a_fourth_group_becomes_plus_one() {
-        let row = present_group_row(&marks(&["Room", "Bed", "Desk", "Kitchen"]));
-        assert_eq!(
-            row.icons
-                .iter()
-                .map(|mark| mark.name.as_str())
-                .collect::<Vec<_>>(),
-            vec!["Room", "Bed", "Desk"]
-        );
-        assert_eq!(row.overflow, 1);
-        assert_eq!(row.tooltip, "Room\nBed\nDesk\nKitchen");
-    }
-
     fn seen(id: &str, addr: &str) -> yeelight::DiscoveryInfo {
         yeelight::DiscoveryInfo {
             id: yeelight::DeviceId::new(id),
@@ -629,15 +564,6 @@ mod tests {
         let reloaded = DeviceStore::open(path.clone());
         assert_eq!(reloaded.devices().len(), yeelight::MAX_TRACKED_DEVICES);
         let _ = fs::remove_file(path);
-    }
-
-    #[test]
-    fn overflow_still_lists_every_name() {
-        let names = ["Room", "Bed", "Desk", "Kitchen", "Bath", "Sun"];
-        let row = present_group_row(&marks(&names));
-        assert_eq!(row.icons.len(), VISIBLE_GROUP_ICONS);
-        assert_eq!(row.overflow, 3);
-        assert_eq!(row.tooltip, names.join("\n"));
     }
 
     #[test]

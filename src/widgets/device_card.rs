@@ -1,12 +1,13 @@
+use super::group_chips::GroupChips;
 use super::{ColorPopover, TintChoice};
 use crate::commands::{card_menu_sections, clamp_sleep_minutes};
 use crate::model::DeviceObject;
-use crate::store::{groups_containing, present_group_row, StoredGroup};
+use crate::store::{groups_containing, StoredGroup};
 use adw::prelude::*;
 use gettextrs::gettext;
 use glib::subclass::prelude::*;
 use gtk::subclass::prelude::*;
-use std::cell::Cell;
+use std::cell::{Cell, OnceCell};
 use std::rc::Rc;
 use yeelight::EffectPreset;
 
@@ -37,11 +38,7 @@ mod imp {
         #[template_child]
         pub groups_row: TemplateChild<gtk::Box>,
         #[template_child]
-        pub icons_box: TemplateChild<gtk::Box>,
-        #[template_child]
-        pub overflow_label: TemplateChild<gtk::Label>,
-        #[template_child]
-        pub no_group_label: TemplateChild<gtk::Label>,
+        pub groups_label: TemplateChild<gtk::Label>,
         #[template_child]
         pub status_label: TemplateChild<gtk::Label>,
         #[template_child]
@@ -55,6 +52,7 @@ mod imp {
         #[template_child]
         pub card_menu: TemplateChild<gtk::MenuButton>,
         pub dot: Rc<Cell<(u8, u8, u8)>>,
+        pub chips: OnceCell<GroupChips>,
     }
 
     #[glib::object_subclass]
@@ -72,7 +70,20 @@ mod imp {
         }
     }
 
-    impl ObjectImpl for DeviceCard {}
+    impl ObjectImpl for DeviceCard {
+        fn constructed(&self) {
+            self.parent_constructed();
+            let chips = super::GroupChips::new();
+            chips.set_hexpand(true);
+            chips.set_halign(gtk::Align::Fill);
+            chips.set_valign(gtk::Align::Start);
+            self.groups_row.append(&chips);
+            let label = self.groups_label.get();
+            chips.update_relation(&[gtk::accessible::Relation::LabelledBy(&[label.upcast_ref()])]);
+            self.chips.set(chips).expect("group chips");
+        }
+    }
+
     impl WidgetImpl for DeviceCard {}
     impl BoxImpl for DeviceCard {}
 }
@@ -117,41 +128,36 @@ impl DeviceCard {
         self.widget_name().to_string()
     }
 
-    /// Replace the group row from the saved groups. Membership is not cached on the card.
+    /// Replace the group chips from the saved groups. Membership is not cached on the card.
     pub fn set_groups(&self, groups: &[StoredGroup]) {
         let marks = groups_containing(groups, &self.device_id());
-        let row = present_group_row(&marks);
         let imp = self.imp();
-        while let Some(child) = imp.icons_box.first_child() {
-            imp.icons_box.remove(&child);
-        }
-        let grouped = !row.icons.is_empty();
-        imp.no_group_label.set_visible(!grouped);
-        imp.icons_box.set_visible(grouped);
-        for mark in &row.icons {
-            let image = gtk::Image::from_icon_name(&mark.icon);
-            image.set_pixel_size(16);
-            image.set_accessible_role(gtk::AccessibleRole::Presentation);
-            image.set_tooltip_text(Some(&row.tooltip));
-            imp.icons_box.append(&image);
-        }
-        if row.overflow > 0 {
-            imp.overflow_label.set_label(&format!("+{}", row.overflow));
-            imp.overflow_label.set_tooltip_text(Some(&row.tooltip));
-            imp.overflow_label.set_visible(true);
-        } else {
-            imp.overflow_label.set_visible(false);
-            imp.overflow_label.set_tooltip_text(None);
-        }
-        if grouped {
-            imp.groups_row.set_tooltip_text(Some(&row.tooltip));
-            imp.groups_row
-                .update_property(&[gtk::accessible::Property::Description(&row.tooltip)]);
-        } else {
+        let chips = imp.chips.get().expect("group chips");
+        if marks.is_empty() {
+            imp.groups_row.set_visible(false);
             imp.groups_row.set_tooltip_text(None);
+            imp.groups_label.set_tooltip_text(None);
             imp.groups_row
                 .update_property(&[gtk::accessible::Property::Description("")]);
+            chips.set_marks(&[]);
+            return;
         }
+        let tooltip = marks
+            .iter()
+            .map(|mark| mark.name.as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
+        let description = marks
+            .iter()
+            .map(|mark| mark.name.as_str())
+            .collect::<Vec<_>>()
+            .join(", ");
+        imp.groups_row.set_visible(true);
+        imp.groups_row.set_tooltip_text(Some(&tooltip));
+        imp.groups_label.set_tooltip_text(Some(&tooltip));
+        imp.groups_row
+            .update_property(&[gtk::accessible::Property::Description(&description)]);
+        chips.set_marks(&marks);
     }
 
     fn bind(
@@ -542,4 +548,67 @@ fn indicator(device: &DeviceObject) -> (u8, u8, u8) {
         return (rgb.r, rgb.g, rgb.b);
     }
     (255, 214, 140)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::gtk_tests::{ensure_resources, with_gtk};
+    use crate::store::StoredGroup;
+
+    fn idle_hooks() -> CardHooks {
+        CardHooks {
+            rename: Box::new(|| {}),
+            details: Box::new(|| {}),
+            power: Box::new(|_| {}),
+            brightness: Box::new(|_| {}),
+            tint: Box::new(|_| {}),
+            effect: Box::new(|_| {}),
+            stop_effect: Box::new(|| {}),
+            sleep: Box::new(|_| {}),
+            save_preset: Box::new(|_| {}),
+            remove_preset: Box::new(|_| {}),
+            presets: Box::new(Vec::new),
+        }
+    }
+
+    fn group(id: &str, name: &str, members: &[&str]) -> StoredGroup {
+        StoredGroup {
+            id: id.into(),
+            name: name.into(),
+            members: members.iter().map(|member| (*member).to_string()).collect(),
+            icon: "lumen-bed-symbolic".into(),
+        }
+    }
+
+    #[test]
+    fn devices_without_groups_omit_the_groups_row() {
+        with_gtk(|| {
+            ensure_resources();
+            let device = DeviceObject::new("0x1");
+            let card = DeviceCard::new(&device, idle_hooks());
+            card.set_groups(&[]);
+            assert!(!card.imp().groups_row.is_visible());
+
+            card.set_groups(&[group("g1", "Room", &["0x2"])]);
+            assert!(
+                !card.imp().groups_row.is_visible(),
+                "a group for another light must not show on this card"
+            );
+
+            card.set_groups(&[group("g1", "Room", &["0x1"]), group("g2", "Bed", &["0x1"])]);
+            assert!(card.imp().groups_row.is_visible());
+            assert_eq!(card.imp().groups_label.text(), "Groups:");
+            assert_eq!(
+                card.imp().groups_label.tooltip_text().as_deref(),
+                Some("Room\nBed")
+            );
+
+            card.set_groups(&[]);
+            assert!(!card.imp().groups_row.is_visible());
+            assert!(card.imp().power_switch.is_visible());
+            assert!(card.imp().card_menu.is_visible());
+            assert!(card.imp().name_label.is_visible());
+        });
+    }
 }

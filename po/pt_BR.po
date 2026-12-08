@@ -73,18 +73,18 @@ msgstr "Desligada"
 msgid "On"
 msgstr "Ligada"
 
-#: src/model/device_object.rs:307 src/widgets/device_card.rs:304
-#: src/widgets/device_card.blp:67 src/widgets/group_card.blp:61
+#: src/model/device_object.rs:307 src/widgets/device_card.rs:356
+#: src/widgets/device_card.blp:58 src/widgets/group_card.blp:61
 msgid "Power"
 msgstr "Energia"
 
-#: src/model/device_object.rs:310 src/widgets/device_card.rs:303
-#: src/widgets/device_card.blp:82 src/widgets/group_card.blp:68
+#: src/model/device_object.rs:310 src/widgets/device_card.rs:355
+#: src/widgets/device_card.blp:73 src/widgets/group_card.blp:68
 msgid "Brightness"
 msgstr "Brilho"
 
-#: src/model/device_object.rs:313 src/widgets/device_card.blp:102
-#: src/widgets/device_card.blp:103 src/widgets/color_popover.blp:14
+#: src/model/device_object.rs:313 src/widgets/device_card.blp:93
+#: src/widgets/device_card.blp:94 src/widgets/color_popover.blp:14
 #: src/widgets/group_card.blp:79 src/widgets/group_card.blp:80
 msgid "Color"
 msgstr "Cor"
@@ -93,7 +93,7 @@ msgstr "Cor"
 msgid "Color temperature"
 msgstr "Temperatura de cor"
 
-#: src/model/device_object.rs:319 src/widgets/device_card.rs:437
+#: src/model/device_object.rs:319 src/widgets/device_card.rs:489
 msgid "Effects"
 msgstr "Efeitos"
 
@@ -239,7 +239,7 @@ msgid "Enter the light's IP address. LAN Control must be enabled."
 msgstr ""
 "Informe o endereço IP da lâmpada. O Controle LAN precisa estar ativado."
 
-#: src/widgets/window.rs:872 src/widgets/device_card.rs:465
+#: src/widgets/window.rs:872 src/widgets/device_card.rs:517
 #: src/widgets/rename_dialog.blp:24 src/widgets/group_dialog.blp:32
 msgid "Cancel"
 msgstr "Cancelar"
@@ -265,67 +265,67 @@ msgstr "Editar grupo"
 msgid "New Group"
 msgstr "Novo grupo"
 
-#: src/widgets/device_card.rs:429
+#: src/widgets/device_card.rs:481
 msgid "Candle"
 msgstr "Vela"
 
-#: src/widgets/device_card.rs:430
+#: src/widgets/device_card.rs:482
 msgid "Sunrise"
 msgstr "Amanhecer"
 
-#: src/widgets/device_card.rs:432
+#: src/widgets/device_card.rs:484
 msgid "Color Loop"
 msgstr "Ciclo de cores"
 
-#: src/widgets/device_card.rs:435
+#: src/widgets/device_card.rs:487
 msgid "Stop Effect"
 msgstr "Parar efeito"
 
-#: src/widgets/device_card.rs:441
+#: src/widgets/device_card.rs:493
 msgid "15 minutes"
 msgstr "15 minutos"
 
-#: src/widgets/device_card.rs:442
+#: src/widgets/device_card.rs:494
 msgid "30 minutes"
 msgstr "30 minutos"
 
-#: src/widgets/device_card.rs:443
+#: src/widgets/device_card.rs:495
 msgid "60 minutes"
 msgstr "60 minutos"
 
-#: src/widgets/device_card.rs:444 src/widgets/color_popover.blp:100
+#: src/widgets/device_card.rs:496 src/widgets/color_popover.blp:100
 msgid "Custom…"
 msgstr "Personalizar…"
 
-#: src/widgets/device_card.rs:445
+#: src/widgets/device_card.rs:497
 msgid "Cancel Timer"
 msgstr "Cancelar temporizador"
 
-#: src/widgets/device_card.rs:446
+#: src/widgets/device_card.rs:498
 msgid "Sleep Timer"
 msgstr "Temporizador"
 
-#: src/widgets/device_card.rs:448
+#: src/widgets/device_card.rs:500
 msgid "Rename…"
 msgstr "Renomear…"
 
-#: src/widgets/device_card.rs:449 src/widgets/device_details.blp:5
+#: src/widgets/device_card.rs:501 src/widgets/device_details.blp:5
 msgid "Device Details"
 msgstr "Detalhes do dispositivo"
 
-#: src/widgets/device_card.rs:455
+#: src/widgets/device_card.rs:507
 msgid "Custom Timer"
 msgstr "Temporizador personalizado"
 
-#: src/widgets/device_card.rs:457
+#: src/widgets/device_card.rs:508
 msgid "Choose how many minutes until the light turns off."
 msgstr "Escolha em quantos minutos a lâmpada desliga."
 
-#: src/widgets/device_card.rs:463
+#: src/widgets/device_card.rs:515
 msgid "Minutes"
 msgstr "Minutos"
 
-#: src/widgets/device_card.rs:466
+#: src/widgets/device_card.rs:518
 msgid "Set Timer"
 msgstr "Definir temporizador"
 
@@ -438,9 +438,9 @@ msgstr "Nenhum grupo"
 msgid "Group lights so one switch controls a room."
 msgstr "Agrupe lâmpadas para que um interruptor controle um cômodo."
 
-#: src/widgets/device_card.blp:52
-msgid "No group"
-msgstr "Sem grupo"
+#: src/widgets/device_card.blp:42
+msgid "Groups:"
+msgstr "Grupos:"
 
 #: src/widgets/group_chips.rs:118
 msgid "+{count} more"
@@ -458,7 +458,7 @@ msgstr "mais {count} grupos"
 msgid "Group: {name}"
 msgstr "Grupo: {name}"
 
-#: src/widgets/device_card.blp:109
+#: src/widgets/device_card.blp:100
 msgid "Device Menu"
 msgstr "Menu do dispositivo"
 

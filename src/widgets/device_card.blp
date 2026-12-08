@@ -34,23 +34,14 @@ template $LumenDeviceCard : Box {
       }
 
       Box groups_row {
-        spacing: 4;
-        halign: start;
+        spacing: 6;
+        hexpand: true;
+        visible: false;
 
-        Box icons_box {
-          spacing: 4;
-          visible: false;
-        }
-
-        Label overflow_label {
-          visible: false;
-          css-classes: ["dimmed", "caption"];
-          accessible-role: presentation;
-        }
-
-        Label no_group_label {
-          label: _("No group");
-          halign: start;
+        Label groups_label {
+          label: _("Groups:");
+          margin-top: 2;
+          valign: start;
           css-classes: ["dimmed", "caption"];
         }
       }

@@ -74,18 +74,18 @@ msgstr ""
 msgid "On"
 msgstr ""
 
-#: src/model/device_object.rs:307 src/widgets/device_card.rs:304
-#: src/widgets/device_card.blp:67 src/widgets/group_card.blp:61
+#: src/model/device_object.rs:307 src/widgets/device_card.rs:356
+#: src/widgets/device_card.blp:58 src/widgets/group_card.blp:61
 msgid "Power"
 msgstr ""
 
-#: src/model/device_object.rs:310 src/widgets/device_card.rs:303
-#: src/widgets/device_card.blp:82 src/widgets/group_card.blp:68
+#: src/model/device_object.rs:310 src/widgets/device_card.rs:355
+#: src/widgets/device_card.blp:73 src/widgets/group_card.blp:68
 msgid "Brightness"
 msgstr ""
 
-#: src/model/device_object.rs:313 src/widgets/device_card.blp:102
-#: src/widgets/device_card.blp:103 src/widgets/color_popover.blp:14
+#: src/model/device_object.rs:313 src/widgets/device_card.blp:93
+#: src/widgets/device_card.blp:94 src/widgets/color_popover.blp:14
 #: src/widgets/group_card.blp:79 src/widgets/group_card.blp:80
 msgid "Color"
 msgstr ""
@@ -94,7 +94,7 @@ msgstr ""
 msgid "Color temperature"
 msgstr ""
 
-#: src/model/device_object.rs:319 src/widgets/device_card.rs:437
+#: src/model/device_object.rs:319 src/widgets/device_card.rs:489
 msgid "Effects"
 msgstr ""
 
@@ -236,7 +236,7 @@ msgstr ""
 msgid "Enter the light's IP address. LAN Control must be enabled."
 msgstr ""
 
-#: src/widgets/window.rs:872 src/widgets/device_card.rs:465
+#: src/widgets/window.rs:872 src/widgets/device_card.rs:517
 #: src/widgets/rename_dialog.blp:24 src/widgets/group_dialog.blp:32
 msgid "Cancel"
 msgstr ""
@@ -262,67 +262,67 @@ msgstr ""
 msgid "New Group"
 msgstr ""
 
-#: src/widgets/device_card.rs:429
+#: src/widgets/device_card.rs:481
 msgid "Candle"
 msgstr ""
 
-#: src/widgets/device_card.rs:430
+#: src/widgets/device_card.rs:482
 msgid "Sunrise"
 msgstr ""
 
-#: src/widgets/device_card.rs:432
+#: src/widgets/device_card.rs:484
 msgid "Color Loop"
 msgstr ""
 
-#: src/widgets/device_card.rs:435
+#: src/widgets/device_card.rs:487
 msgid "Stop Effect"
 msgstr ""
 
-#: src/widgets/device_card.rs:441
+#: src/widgets/device_card.rs:493
 msgid "15 minutes"
 msgstr ""
 
-#: src/widgets/device_card.rs:442
+#: src/widgets/device_card.rs:494
 msgid "30 minutes"
 msgstr ""
 
-#: src/widgets/device_card.rs:443
+#: src/widgets/device_card.rs:495
 msgid "60 minutes"
 msgstr ""
 
-#: src/widgets/device_card.rs:444 src/widgets/color_popover.blp:100
+#: src/widgets/device_card.rs:496 src/widgets/color_popover.blp:100
 msgid "Custom…"
 msgstr ""
 
-#: src/widgets/device_card.rs:445
+#: src/widgets/device_card.rs:497
 msgid "Cancel Timer"
 msgstr ""
 
-#: src/widgets/device_card.rs:446
+#: src/widgets/device_card.rs:498
 msgid "Sleep Timer"
 msgstr ""
 
-#: src/widgets/device_card.rs:448
+#: src/widgets/device_card.rs:500
 msgid "Rename…"
 msgstr ""
 
-#: src/widgets/device_card.rs:449 src/widgets/device_details.blp:5
+#: src/widgets/device_card.rs:501 src/widgets/device_details.blp:5
 msgid "Device Details"
 msgstr ""
 
-#: src/widgets/device_card.rs:455
+#: src/widgets/device_card.rs:507
 msgid "Custom Timer"
 msgstr ""
 
-#: src/widgets/device_card.rs:457
+#: src/widgets/device_card.rs:508
 msgid "Choose how many minutes until the light turns off."
 msgstr ""
 
-#: src/widgets/device_card.rs:463
+#: src/widgets/device_card.rs:515
 msgid "Minutes"
 msgstr ""
 
-#: src/widgets/device_card.rs:466
+#: src/widgets/device_card.rs:518
 msgid "Set Timer"
 msgstr ""
 
@@ -432,8 +432,8 @@ msgstr ""
 msgid "Group lights so one switch controls a room."
 msgstr ""
 
-#: src/widgets/device_card.blp:52
-msgid "No group"
+#: src/widgets/device_card.blp:42
+msgid "Groups:"
 msgstr ""
 
 #: src/widgets/group_chips.rs:118
@@ -452,7 +452,7 @@ msgstr ""
 msgid "Group: {name}"
 msgstr ""
 
-#: src/widgets/device_card.blp:109
+#: src/widgets/device_card.blp:100
 msgid "Device Menu"
 msgstr ""
 
