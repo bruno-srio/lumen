@@ -1,6 +1,6 @@
 # NEW-001 remediation
 
-Run: `lumen-973a26da`
+Run: `lumen-2026-12-03`
 
 Source: [SECURITY_REAUDIT.md](SECURITY_REAUDIT.md), finding NEW-001. The earlier assessment, remediation, and verification files in this directory were not changed.
 

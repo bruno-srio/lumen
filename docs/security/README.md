@@ -6,19 +6,19 @@ The records below are kept as they were written. A later review does not replace
 
 ## Application reviews
 
-### Run `lumen-973a26da` (Lumen 0.4.1 LAN input limits)
+### Run `lumen-2026-12-03` (Lumen 0.4.1 LAN input limits)
 
 | Stage | Date | What it is | Result | Report |
 | --- | --- | --- | --- | --- |
-| 1. Assessment | Recorded with the remediation | Read-only review of discovery, control connections, and the device list | 5 findings, none critical or high. LUMEN-01 through LUMEN-03 medium, LUMEN-04 low, LUMEN-05 informational | [SECURITY_AUDIT.md](runs/lumen-973a26da/SECURITY_AUDIT.md) |
-| 2. Remediation | Same run | Fixes for those five findings | All five confirmed and changed in tree `53c17c0` | [REMEDIATION_REPORT.md](runs/lumen-973a26da/REMEDIATION_REPORT.md) |
-| 3. Independent verification | 2026-12-03 | Re-check of the fixes and the tests, without taking the remediation report as evidence | All five resolved. One new low finding, NEW-001, for control-channel display names | [SECURITY_REAUDIT.md](runs/lumen-973a26da/SECURITY_REAUDIT.md) |
+| 1. Assessment | Recorded with the remediation | Read-only review of discovery, control connections, and the device list | 5 findings, none critical or high. LUMEN-01 through LUMEN-03 medium, LUMEN-04 low, LUMEN-05 informational | [SECURITY_AUDIT.md](runs/lumen-2026-12-03/SECURITY_AUDIT.md) |
+| 2. Remediation | Same run | Fixes for those five findings | All five confirmed and changed in tree `53c17c0` | [REMEDIATION_REPORT.md](runs/lumen-2026-12-03/REMEDIATION_REPORT.md) |
+| 3. Independent verification | 2026-12-03 | Re-check of the fixes and the tests, without taking the remediation report as evidence | All five resolved. One new low finding, NEW-001, for control-channel display names | [SECURITY_REAUDIT.md](runs/lumen-2026-12-03/SECURITY_REAUDIT.md) |
 
-NEW-001 was fixed after that verification. Control-channel names now use the same 64-character cleanup as discovery. See [NEW-001_REMEDIATION.md](runs/lumen-973a26da/NEW-001_REMEDIATION.md). The verification also left these as accepted residuals: a full list of 64 remembered lights, an address change after a session drops, the discovery socket on every interface, floating GitHub Action tags, the privileged Flatpak job, and `--socket=fallback-x11`.
+NEW-001 was fixed after that verification. Control-channel names now use the same 64-character cleanup as discovery. See [NEW-001_REMEDIATION.md](runs/lumen-2026-12-03/NEW-001_REMEDIATION.md). The verification also left these as accepted residuals: a full list of 64 remembered lights, an address change after a session drops, the discovery socket on every interface, floating GitHub Action tags, the privileged Flatpak job, and `--socket=fallback-x11`.
 
 ### Run `lumen-2026-12-05` (Lumen 0.4.2 comprehensive assessment)
 
-Full-repository Stage 1 assessment on tree `2c6d40b` (`main`). Twelve new findings (**LUMEN-SEC-001** through **LUMEN-SEC-012**): one medium, five low, six informational; none critical or high. Prior run **lumen-973a26da** mitigations remain in place.
+Full-repository Stage 1 assessment on tree `2c6d40b` (`main`). Twelve new findings (**LUMEN-SEC-001** through **LUMEN-SEC-012**): one medium, five low, six informational; none critical or high. Prior run **lumen-2026-12-03** mitigations remain in place.
 
 | Stage | Date | What it is | Result | Report |
 | --- | --- | --- | --- | --- |

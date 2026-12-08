@@ -1,6 +1,6 @@
 # Stage 2 remediation report
 
-Run: `lumen-973a26da`
+Run: `lumen-2026-12-03`
 
 Source assessment: [SECURITY_AUDIT.md](SECURITY_AUDIT.md), copied from `.cursor/plans/lumen_security_assessment_973a26da.plan.md`. That plan file was not modified.
 
@@ -165,5 +165,5 @@ No live bulb was contacted. The non-loopback cases are refused before `connect` 
 - `src/store.rs`
 - `src/widgets/window.rs`
 - `docs/SECURITY.md`
-- `docs/security/runs/lumen-973a26da/SECURITY_AUDIT.md` (copy of the Stage 1 assessment)
-- `docs/security/runs/lumen-973a26da/REMEDIATION_REPORT.md` (this file)
+- `docs/security/runs/lumen-2026-12-03/SECURITY_AUDIT.md` (copy of the Stage 1 assessment)
+- `docs/security/runs/lumen-2026-12-03/REMEDIATION_REPORT.md` (this file)

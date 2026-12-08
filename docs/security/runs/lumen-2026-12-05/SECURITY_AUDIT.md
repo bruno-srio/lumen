@@ -14,7 +14,7 @@ Assessment only. Nothing in the repository was modified as part of Stage 1, and 
 
 Lumen is a **local-first GTK 4 desktop application** with **no accounts, no cloud API, and no listening TCP server**. Its attack surface is overwhelmingly **the local network**: UDP discovery (1982) and outbound TCP control (55443), plus **user config** (`devices.json` under XDG config) and **Flatpak/XDG portals** (background run, global shortcuts).
 
-Prior hardening (documented in [SECURITY.md](../../../SECURITY.md) and verified in [lumen-973a26da](../lumen-973a26da/SECURITY_REAUDIT.md)) addresses the worst LAN abuse cases: **8 KiB TCP read caps**, **64-device cap**, **RFC1918/link-local-only targets**, **TCP 55443-only for non-loopback control**, **live-session address hold**, and **sanitized persistence**. Those original Stage 1 findings (**LUMEN-01–05**) and **NEW-001** are **remediated in the tree reviewed** (see remediation status).
+Prior hardening (documented in [SECURITY.md](../../../SECURITY.md) and verified in [lumen-2026-12-03](../lumen-2026-12-03/SECURITY_REAUDIT.md)) addresses the worst LAN abuse cases: **8 KiB TCP read caps**, **64-device cap**, **RFC1918/link-local-only targets**, **TCP 55443-only for non-loopback control**, **live-session address hold**, and **sanitized persistence**. Those original Stage 1 findings (**LUMEN-01–05**) and **NEW-001** are **remediated in the tree reviewed** (see remediation status).
 
 **Overall posture:** Appropriate for a trusted-home-LAN utility. **No critical or high exploitable vulnerabilities** were identified in application code under realistic deployment (Flatpak or host build, single local user). Residual risk is dominated by **inherent Yeelight protocol weakness** (no encryption/authentication) and **post-outage device identity takeover** within Lumen’s UI path.
 
@@ -60,7 +60,7 @@ flowchart LR
 | Configuration and deployment | Reviewed — Flatpak manifest, CI workflow |
 | Logging and monitoring | Reviewed — `tracing`, debug command logging |
 
-## Remediation status (prior run `lumen-973a26da`)
+## Remediation status (prior run `lumen-2026-12-03`)
 
 | ID | Title | Status in reviewed tree |
 | --- | --- | --- |

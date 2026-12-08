@@ -5,7 +5,7 @@ Reviewer role: independent application-security and Rust review of the completed
 | Field | Value |
 | --- | --- |
 | Run reviewed | `lumen-2026-12-05` (Lumen 0.4.2) |
-| Earlier run, used only as background | `lumen-973a26da` (LAN input limits). Its findings are not re-adjudicated here. |
+| Earlier run, used only as background | `lumen-2026-12-03` (LAN input limits). Its findings are not re-adjudicated here. |
 | Stage 1 claimed tree | `2c6d40b` (`Release Lumen 0.4.2.`) |
 | Remediation commit | `a5123a3` (`Defer address persistence until relocate sync succeeds.`) |
 | Stage 3 claimed tree | `a5123a3` |
@@ -18,7 +18,7 @@ Reviewer role: independent application-security and Rust review of the completed
 
 **Verdict: NOT APPROVED.**
 
-The cycle correctly describes Lumen's shape: a single-user GTK controller for an unauthenticated, unencrypted LAN protocol, with useful bounds already present from run `lumen-973a26da` (message size, device cap, private-address and port policy, live-session address hold, sanitized bulb text). Stage 1's twelve findings are real or correctly classified. The low-severity code fixes for probe-port restriction, name cleanup, relocate policy, debug truncation, the yanked `pin-project-lite` crate, and a CI `cargo audit` job match the diffs and, where tests exist, the tests that were re-run here.
+The cycle correctly describes Lumen's shape: a single-user GTK controller for an unauthenticated, unencrypted LAN protocol, with useful bounds already present from run `lumen-2026-12-03` (message size, device cap, private-address and port policy, live-session address hold, sanitized bulb text). Stage 1's twelve findings are real or correctly classified. The low-severity code fixes for probe-port restriction, name cleanup, relocate policy, debug truncation, the yanked `pin-project-lite` crate, and a CI `cargo audit` job match the diffs and, where tests exist, the tests that were re-run here.
 
 The medium finding does not. **LUMEN-SEC-001** asked Lumen to stop treating a post-outage discovery packet as proof of a device's new address. Stage 2 defers `DeviceSeen` on the packet that *changes* the address. The next advertisement for that same address is admitted immediately, and the UI persists it, before any TCP sync. Yeelight devices advertise repeatedly, and an on-LAN imposter can send two datagrams back to back. The manager handles both before a TCP handshake can finish. Stage 3's statement that an SSDP-only relocate no longer persists is not supported by the code. The regression test checks one probe and the first event after it.
 
@@ -46,7 +46,7 @@ Committed reports, read in full:
 - `docs/security/dependency-audits/2026-12-04-233924/cargo-audit-output.txt`
 - `docs/security/dependency-audits/2026-12-04-233924/REMEDIATION_PLAN.md`
 
-Background only, not mixed into the finding matrix: `docs/security/runs/lumen-973a26da/` and the 2026-12-03 dependency audit.
+Background only, not mixed into the finding matrix: `docs/security/runs/lumen-2026-12-03/` and the 2026-12-03 dependency audit.
 
 Git history from `2c6d40b` through `2c2c2db`, including the full diff of the remediation commits `a611999` and `a5123a3`. `2c2c2db` adds the Stage 3 report only. The implementation reviewed is the implementation Stage 3 reviewed.
 
@@ -111,7 +111,7 @@ All four commits are by the same author. Stage 3 was recorded five minutes after
 
 ## C. Stage 1 assessment
 
-Stage 1 is a credible read-only review of this application. It does not mistake the Yeelight protocol's missing TLS and authentication for an application bug. SEC-004 is informational and points at `docs/SECURITY.md`. It distinguishes prior `lumen-973a26da` fixes from new findings, and those prior controls are still present in the tree: `read_limited_line` with `MAX_MESSAGE_BYTES` (8 KiB), `MAX_TRACKED_DEVICES` (64), `allows_control`, source/location binding in `validate_discovery`, live `hold_address` once `Online`, and `clean_text` on control-channel names.
+Stage 1 is a credible read-only review of this application. It does not mistake the Yeelight protocol's missing TLS and authentication for an application bug. SEC-004 is informational and points at `docs/SECURITY.md`. It distinguishes prior `lumen-2026-12-03` fixes from new findings, and those prior controls are still present in the tree: `read_limited_line` with `MAX_MESSAGE_BYTES` (8 KiB), `MAX_TRACKED_DEVICES` (64), `allows_control`, source/location binding in `validate_discovery`, live `hold_address` once `Online`, and `clean_text` on control-channel names.
 
 Coverage of the real boundaries is appropriate: UDP discovery, outbound TCP, `devices.json`, Flatpak finish-args, portals, logging, and the dependency audit that already existed. Accounts, CORS, uploads, and a database are correctly out of scope. The plan file and the committed audit agree on the twelve findings and on `2c6d40b` as the reviewed tree.
 

@@ -5,7 +5,7 @@ Independent check of the corrective remediation that followed [INDEPENDENT_REVIE
 | Field | Value |
 | --- | --- |
 | Run | `lumen-2026-12-05` (Lumen 0.4.2) |
-| Earlier run, background only | `lumen-973a26da`. Its findings are not re-adjudicated. |
+| Earlier run, background only | `lumen-2026-12-03`. Its findings are not re-adjudicated. |
 | Tree the previous independent review inspected | `ebe0e1e` (implementation identical to `2c2c2db` / `a5123a3`; that commit only added the review) |
 | Corrective commit | `639ae3d` (`Hold a relocated light until a real property sync succeeds.`) |
 | Tree inspected | `639ae3d` on branch `security-regression-tests` |
@@ -465,4 +465,4 @@ The branch is a coherent delta a human can review, and the protocol tests that p
 - `cargo audit` did not download a newer advisory database than `7720381ba`. A later database could add or withdraw advisories. This scan did not find a vulnerability-class advisory in the 1617 it loaded.
 - GitHub Actions for this branch were not consulted. The branch has no upstream, so there is no remote CI run to compare.
 - The Stage 1 plan file under `.cursor/plans/` was not required for this pass. The committed audit and the independent review agree on the finding ids, and those ids are the checklist above.
-- `lumen-973a26da` was not re-opened. Its controls (message cap, device cap, `allows_control`, source/location check, name cleanup) were confirmed still present, not re-tested as a separate audit.
+- `lumen-2026-12-03` was not re-opened. Its controls (message cap, device cap, `allows_control`, source/location check, name cleanup) were confirmed still present, not re-tested as a separate audit.
