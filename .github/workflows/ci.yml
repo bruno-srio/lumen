@@ -20,6 +20,17 @@ jobs:
       - name: Test
         run: cargo test -p yeelight -p yeelight-sim
 
+  audit:
+    name: Dependency audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - name: cargo-audit
+        run: |
+          cargo install cargo-audit --locked
+          cargo audit
+
   app:
     name: App tests
     runs-on: ubuntu-latest

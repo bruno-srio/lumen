@@ -5,9 +5,9 @@
 //! JSON commands as hardware, including the four-connection and per-minute
 //! command limits.
 
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::net::{Ipv4Addr, SocketAddr};
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::io::{AsyncWriteExt, BufReader};
@@ -21,6 +21,20 @@ use yeelight::{
 
 const MAX_CONNECTIONS: usize = 4;
 const COMMANDS_PER_MINUTE: usize = 60;
+
+/// How the simulator answers the first `get_prop` of a connection.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum SyncReply {
+    /// Return the bulb's real properties.
+    Properties = 0,
+    /// Return a JSON error and leave the properties unread.
+    Error = 1,
+    /// Return an empty result array.
+    Empty = 2,
+    /// Push a property notification, then a JSON error.
+    NotificationThenError = 3,
+}
 
 #[derive(Clone, Debug)]
 pub struct BulbSpec {
@@ -179,6 +193,7 @@ struct BulbInner {
     applied: AtomicU64,
     received: AtomicU64,
     stuck_quota: AtomicBool,
+    sync_reply: AtomicU8,
     latency: Duration,
     drop_after: Option<u64>,
 }
@@ -312,6 +327,10 @@ impl SimBulb {
     pub fn set_stuck_quota(&self, stuck: bool) {
         self.inner.stuck_quota.store(stuck, Ordering::Relaxed);
     }
+
+    pub fn set_sync_reply(&self, reply: SyncReply) {
+        self.inner.sync_reply.store(reply as u8, Ordering::Relaxed);
+    }
 }
 
 async fn spawn_bulb(
@@ -350,6 +369,7 @@ async fn spawn_bulb(
         applied: AtomicU64::new(0),
         received: AtomicU64::new(0),
         stuck_quota: AtomicBool::new(config.stuck_quota),
+        sync_reply: AtomicU8::new(SyncReply::Properties as u8),
         latency: config.latency,
         drop_after: config.drop_after,
     });
@@ -539,12 +559,39 @@ impl Drop for ConnectionGuard {
     }
 }
 
+fn scripted_sync(inner: &BulbInner, id: u32) -> Option<String> {
+    let reply = match inner.sync_reply.load(Ordering::Relaxed) {
+        1 => SyncReply::Error,
+        2 => SyncReply::Empty,
+        3 => SyncReply::NotificationThenError,
+        _ => SyncReply::Properties,
+    };
+    match reply {
+        SyncReply::Properties => None,
+        SyncReply::Error => Some(encode_error(id, -1, "sync rejected")),
+        SyncReply::Empty => Some(format!("{}\r\n", json!({"id": id, "result": []}))),
+        SyncReply::NotificationThenError => {
+            let note = encode_notification(&LightState {
+                power: Some(false),
+                name: Some("unverified".into()),
+                ..LightState::default()
+            });
+            Some(format!("{note}{}", encode_error(id, -1, "sync rejected")))
+        }
+    }
+}
+
 async fn answer(inner: &BulbInner, text: &str, over_quota: bool) -> String {
     let Ok(message) = parse_client_message(text) else {
         return encode_error(0, -1, "invalid command");
     };
     if inner.stuck_quota.load(Ordering::Relaxed) || over_quota {
         return encode_error(message.id, -1, "client quota exceeded");
+    }
+    if message.method == "get_prop" {
+        if let Some(scripted) = scripted_sync(inner, message.id) {
+            return scripted;
+        }
     }
     let outcome = {
         let mut state = inner.state.lock().expect("bulb state");

@@ -246,6 +246,6 @@ A missing warning would not, by itself, mean a fix. Here the warnings are still 
 - https://github.com/taiki-e/pin-project-lite/blob/v0.2.19/CHANGELOG.md
 - https://crates.io/crates/ashpd
 - https://github.com/bilelmoussaoui/ashpd/releases/tag/0.14.0
-- Application assessment: [SECURITY_AUDIT.md](../../runs/lumen-973a26da/SECURITY_AUDIT.md)
-- Remediation of that assessment: [REMEDIATION_REPORT.md](../../runs/lumen-973a26da/REMEDIATION_REPORT.md)
-- Independent verification: [SECURITY_REAUDIT.md](../../runs/lumen-973a26da/SECURITY_REAUDIT.md)
+- Application assessment: [SECURITY_AUDIT.md](../../runs/lumen-2026-12-03/SECURITY_AUDIT.md)
+- Remediation of that assessment: [REMEDIATION_REPORT.md](../../runs/lumen-2026-12-03/REMEDIATION_REPORT.md)
+- Independent verification: [SECURITY_REAUDIT.md](../../runs/lumen-2026-12-03/SECURITY_REAUDIT.md)

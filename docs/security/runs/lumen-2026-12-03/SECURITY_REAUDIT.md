@@ -1,6 +1,6 @@
 # Stage 3 independent verification
 
-Run: `lumen-973a26da`
+Run: `lumen-2026-12-03`
 
 Date: 3 December 2026
 

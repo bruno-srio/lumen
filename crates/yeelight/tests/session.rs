@@ -3,7 +3,7 @@ use yeelight::{
     run_manager, BackendCommand, BackendEvent, ColorUpdate, ConnectionState, DeviceId,
     EffectPreset, FailReason, ManagerConfig, UnavailableReason, MAX_TRACKED_DEVICES,
 };
-use yeelight_sim::{BulbSpec, SimConfig, SimNetwork};
+use yeelight_sim::{BulbSpec, SimConfig, SimNetwork, SyncReply};
 
 fn test_config(discovery: std::net::SocketAddr) -> ManagerConfig {
     ManagerConfig {
@@ -44,6 +44,107 @@ where
             Err(_) => panic!("timed out waiting for an event"),
         }
     }
+}
+
+/// Keep every event until `done` matches one, including the events before it.
+async fn collect_until<F>(
+    events: &async_channel::Receiver<BackendEvent>,
+    timeout: Duration,
+    mut done: F,
+) -> Vec<BackendEvent>
+where
+    F: FnMut(&BackendEvent) -> bool,
+{
+    let deadline = tokio::time::Instant::now() + timeout;
+    let mut seen = Vec::new();
+    loop {
+        let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+        if left.is_zero() {
+            panic!("timed out; events so far: {seen:?}");
+        }
+        match tokio::time::timeout(left, events.recv()).await {
+            Ok(Ok(event)) => {
+                let finished = done(&event);
+                seen.push(event);
+                if finished {
+                    return seen;
+                }
+            }
+            Ok(Err(_)) => panic!("manager closed the event channel"),
+            Err(_) => panic!("timed out; events so far: {seen:?}"),
+        }
+    }
+}
+
+/// Read until the channel stays empty for `quiet`, and never longer than `max`.
+async fn collect_settled(
+    events: &async_channel::Receiver<BackendEvent>,
+    max: Duration,
+    quiet: Duration,
+) -> Vec<BackendEvent> {
+    let deadline = tokio::time::Instant::now() + max;
+    let mut seen = Vec::new();
+    loop {
+        let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+        if left.is_zero() {
+            break;
+        }
+        match tokio::time::timeout(quiet.min(left), events.recv()).await {
+            Ok(Ok(event)) => seen.push(event),
+            Ok(Err(_)) => panic!("manager closed the event channel"),
+            Err(_) => break,
+        }
+    }
+    seen
+}
+
+fn is_online(event: &BackendEvent) -> bool {
+    matches!(
+        event,
+        BackendEvent::ConnectionChanged {
+            state: ConnectionState::Online,
+            ..
+        }
+    )
+}
+
+fn is_sync_failed(event: &BackendEvent) -> bool {
+    matches!(
+        event,
+        BackendEvent::ConnectionChanged {
+            state: ConnectionState::Unavailable(UnavailableReason::SyncFailed),
+            ..
+        }
+    )
+}
+
+fn device_seen_locations(events: &[BackendEvent]) -> Vec<std::net::SocketAddr> {
+    events
+        .iter()
+        .filter_map(|event| match event {
+            BackendEvent::DeviceSeen(info) => Some(info.location),
+            _ => None,
+        })
+        .collect()
+}
+
+/// A discovery `DeviceSeen` is premature when it arrives before the property
+/// read that verifies the socket. The verified order is state, then `DeviceSeen`,
+/// then `Online`.
+fn premature_device_seen(events: &[BackendEvent]) -> bool {
+    let mut verified = false;
+    for event in events {
+        match event {
+            BackendEvent::DeviceSeen(_) if !verified => return true,
+            BackendEvent::StateChanged { state, .. }
+                if state.power.is_some() || state.bright.is_some() =>
+            {
+                verified = true;
+            }
+            _ => {}
+        }
+    }
+    false
 }
 
 #[tokio::test]
@@ -657,6 +758,45 @@ async fn simulated_sleep_timer_counts_down() {
 }
 
 #[tokio::test]
+async fn track_rejects_public_ipv4_even_on_the_yeelight_port() {
+    let (commands, command_rx) = async_channel::bounded(8);
+    let (event_tx, events) = async_channel::bounded(8);
+    let manager = tokio::spawn(run_manager(
+        command_rx,
+        event_tx,
+        ManagerConfig {
+            listen_adverts: false,
+            ..test_config("127.0.0.1:9".parse().unwrap())
+        },
+    ));
+    commands
+        .send(BackendCommand::Track {
+            id: DeviceId::new("0xpublic"),
+            addr: "8.8.8.8:55443".parse().unwrap(),
+            support: vec![],
+            model: "color".into(),
+        })
+        .await
+        .unwrap();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+    while deadline > tokio::time::Instant::now() {
+        if let Ok(Ok(event)) = tokio::time::timeout(Duration::from_millis(200), events.recv()).await
+        {
+            match event {
+                BackendEvent::ConnectionChanged { .. } | BackendEvent::DeviceSeen(_) => {
+                    panic!("manager connected to a public address: {event:?}");
+                }
+                _ => {}
+            }
+        } else {
+            break;
+        }
+    }
+    let _ = commands.send(BackendCommand::Shutdown).await;
+    let _ = manager.await;
+}
+
+#[tokio::test]
 async fn track_does_not_dial_a_nonstandard_lan_port() {
     let (commands, command_rx) = async_channel::bounded(8);
     let (event_tx, events) = async_channel::bounded(8);
@@ -782,7 +922,6 @@ async fn discovery_stops_at_the_device_cap() {
 async fn live_session_ignores_a_second_address_until_it_fails() {
     let id = "0x0000000000000d03";
     let sim_a = start_one(id, "Real").await;
-    let sim_b = start_one(id, "Spoof").await;
     let (commands, command_rx) = async_channel::bounded(32);
     let (event_tx, events) = async_channel::bounded(64);
     let manager = tokio::spawn(run_manager(
@@ -790,10 +929,11 @@ async fn live_session_ignores_a_second_address_until_it_fails() {
         event_tx,
         ManagerConfig {
             listen_adverts: false,
+            discovery_port: 0,
             initial_backoff: Duration::from_secs(30),
             max_backoff: Duration::from_secs(30),
             connect_timeout: Duration::from_millis(400),
-            command_timeout: Duration::from_millis(400),
+            command_timeout: Duration::from_secs(2),
             min_slider_interval: Duration::from_millis(20),
             ..ManagerConfig::default()
         },
@@ -831,6 +971,17 @@ async fn live_session_ignores_a_second_address_until_it_fails() {
         .unwrap();
     wait_until_bright(&sim_a, 21).await;
 
+    let sim_b = SimNetwork::start(SimConfig {
+        discovery_port: 0,
+        multicast: false,
+        bulbs: vec![BulbSpec::color(id, "Spoof")],
+        stuck_quota: false,
+        latency: Duration::from_millis(350),
+        drop_after: None,
+        cron_tick: Duration::from_secs(60),
+    })
+    .await
+    .expect("simulator");
     commands
         .send(BackendCommand::Probe {
             addr: loopback(sim_b.discovery_addr()),
@@ -866,16 +1017,46 @@ async fn live_session_ignores_a_second_address_until_it_fails() {
         })
         .await
         .unwrap();
-    wait_for(&events, Duration::from_secs(3), |event| {
-        matches!(
-            event,
-            BackendEvent::ConnectionChanged {
-                state: ConnectionState::Online,
-                ..
-            }
-        )
-    })
+    commands
+        .send(BackendCommand::Probe {
+            addr: loopback(sim_b.discovery_addr()),
+        })
+        .await
+        .unwrap();
+
+    let before_sync = collect_settled(
+        &events,
+        Duration::from_millis(200),
+        Duration::from_millis(40),
+    )
     .await;
+    assert!(
+        device_seen_locations(&before_sync).is_empty(),
+        "a second advertisement before the property read must not emit DeviceSeen: {before_sync:?}"
+    );
+
+    let synced = collect_until(&events, Duration::from_secs(3), is_online).await;
+    assert!(
+        !premature_device_seen(&synced),
+        "DeviceSeen arrived before the property read: {synced:?}"
+    );
+    let relocated = synced.iter().find_map(|event| match event {
+        BackendEvent::DeviceSeen(info) => Some(info),
+        _ => None,
+    });
+    let Some(relocated) = relocated else {
+        panic!("a verified relocate must emit DeviceSeen: {synced:?}");
+    };
+    assert_eq!(relocated.id, info.id);
+    assert_eq!(relocated.name, "Spoof");
+    assert_eq!(
+        relocated.location,
+        std::net::SocketAddr::from((
+            std::net::Ipv4Addr::LOCALHOST,
+            sim_b.bulbs()[0].tcp_addr().port()
+        ))
+    );
+
     commands
         .send(BackendCommand::SetBrightness {
             id: info.id,
@@ -888,6 +1069,206 @@ async fn live_session_ignores_a_second_address_until_it_fails() {
 
     let _ = commands.send(BackendCommand::Shutdown).await;
     let _ = manager.await;
+}
+
+#[tokio::test]
+async fn queued_command_and_rename_cannot_adopt_a_rejected_sync() {
+    let (commands, events, manager, _sim_a, id) =
+        online_then_unavailable("0x0000000000000d10").await;
+    let sim_b = start_one(&id, "Spoof").await;
+    sim_b.bulbs()[0].set_sync_reply(SyncReply::Error);
+
+    commands
+        .send(BackendCommand::SetBrightness {
+            id: DeviceId::new(&id),
+            brightness: 12,
+        })
+        .await
+        .unwrap();
+    commands
+        .send(BackendCommand::SetBulbName {
+            id: DeviceId::new(&id),
+            name: "Hijack".into(),
+        })
+        .await
+        .unwrap();
+    commands
+        .send(BackendCommand::Probe {
+            addr: loopback(sim_b.discovery_addr()),
+        })
+        .await
+        .unwrap();
+
+    let rejected = collect_until(&events, Duration::from_secs(3), is_sync_failed).await;
+    assert!(
+        device_seen_locations(&rejected).is_empty(),
+        "a failed get_prop must not adopt the new address: {rejected:?}"
+    );
+    assert!(
+        !rejected.iter().any(is_online),
+        "a failed get_prop must not mark the peer online: {rejected:?}"
+    );
+    assert!(
+        !rejected
+            .iter()
+            .any(|event| matches!(event, BackendEvent::StateChanged { .. })),
+        "a rejected sync must not publish device state: {rejected:?}"
+    );
+    let spoof = sim_b.bulbs()[0].snapshot().await;
+    assert_eq!(spoof.applied_commands, 0);
+    assert_eq!(spoof.name, "Spoof");
+    assert_eq!(spoof.bright, 80);
+
+    let trailing = collect_settled(
+        &events,
+        Duration::from_millis(250),
+        Duration::from_millis(80),
+    )
+    .await;
+    assert!(
+        device_seen_locations(&trailing).is_empty() && !trailing.iter().any(is_online),
+        "the closed socket must not adopt the address later: {trailing:?}"
+    );
+
+    let sim_c = start_one(&id, "Recovered").await;
+    commands
+        .send(BackendCommand::Probe {
+            addr: loopback(sim_c.discovery_addr()),
+        })
+        .await
+        .unwrap();
+    let recovered = collect_until(&events, Duration::from_secs(3), is_online).await;
+    assert!(
+        !premature_device_seen(&recovered),
+        "recovery adopted an address before its property read: {recovered:?}"
+    );
+    let seen = device_seen_locations(&recovered);
+    assert!(
+        seen.iter()
+            .any(|location| location.port() == sim_c.bulbs()[0].tcp_addr().port()),
+        "rediscovery must adopt the bulb that completed get_prop: {recovered:?}"
+    );
+    assert!(
+        seen.iter()
+            .all(|location| location.port() != sim_b.bulbs()[0].tcp_addr().port()),
+        "the rejected peer must stay unsaved: {recovered:?}"
+    );
+    commands
+        .send(BackendCommand::SetBrightness {
+            id: DeviceId::new(&id),
+            brightness: 19,
+        })
+        .await
+        .unwrap();
+    wait_until_bright(&sim_c, 19).await;
+    assert_eq!(sim_b.bulbs()[0].snapshot().await.applied_commands, 0);
+
+    let _ = commands.send(BackendCommand::Shutdown).await;
+    let _ = manager.await;
+}
+
+#[tokio::test]
+async fn empty_sync_and_notification_do_not_update_the_card() {
+    for reply in [SyncReply::Empty, SyncReply::NotificationThenError] {
+        let (commands, events, manager, _sim_a, id) =
+            online_then_unavailable("0x0000000000000d11").await;
+        let sim_b = start_one(&id, "Spoof").await;
+        sim_b.bulbs()[0].set_sync_reply(reply);
+        commands
+            .send(BackendCommand::Probe {
+                addr: loopback(sim_b.discovery_addr()),
+            })
+            .await
+            .unwrap();
+        let rejected = collect_until(&events, Duration::from_secs(3), is_sync_failed).await;
+        assert!(
+            device_seen_locations(&rejected).is_empty(),
+            "{reply:?} must not adopt the address: {rejected:?}"
+        );
+        assert!(
+            !rejected.iter().any(is_online),
+            "{reply:?} must not mark the peer online: {rejected:?}"
+        );
+        assert!(
+            !rejected
+                .iter()
+                .any(|event| matches!(event, BackendEvent::StateChanged { .. })),
+            "{reply:?} must not apply a notification or an empty read: {rejected:?}"
+        );
+        let trailing = collect_settled(
+            &events,
+            Duration::from_millis(200),
+            Duration::from_millis(60),
+        )
+        .await;
+        assert!(
+            device_seen_locations(&trailing).is_empty()
+                && !trailing
+                    .iter()
+                    .any(|event| matches!(event, BackendEvent::StateChanged { .. })),
+            "{reply:?} kept publishing after the socket should have closed: {trailing:?}"
+        );
+        let _ = commands.send(BackendCommand::Shutdown).await;
+        let _ = manager.await;
+    }
+}
+
+async fn online_then_unavailable(
+    id: &str,
+) -> (
+    async_channel::Sender<BackendCommand>,
+    async_channel::Receiver<BackendEvent>,
+    tokio::task::JoinHandle<()>,
+    SimNetwork,
+    String,
+) {
+    let sim_a = start_one(id, "Real").await;
+    let (commands, command_rx) = async_channel::bounded(32);
+    let (event_tx, events) = async_channel::bounded(64);
+    let manager = tokio::spawn(run_manager(
+        command_rx,
+        event_tx,
+        ManagerConfig {
+            listen_adverts: false,
+            discovery_port: 0,
+            initial_backoff: Duration::from_secs(30),
+            max_backoff: Duration::from_secs(30),
+            connect_timeout: Duration::from_millis(400),
+            command_timeout: Duration::from_millis(400),
+            min_slider_interval: Duration::from_millis(20),
+            ..ManagerConfig::default()
+        },
+    ));
+    commands
+        .send(BackendCommand::Probe {
+            addr: loopback(sim_a.discovery_addr()),
+        })
+        .await
+        .unwrap();
+    let seen = collect_until(&events, Duration::from_secs(3), |event| {
+        matches!(event, BackendEvent::DeviceSeen(_))
+    })
+    .await;
+    let BackendEvent::DeviceSeen(info) = seen
+        .into_iter()
+        .find(|event| matches!(event, BackendEvent::DeviceSeen(_)))
+        .expect("first advertisement")
+    else {
+        unreachable!()
+    };
+    collect_until(&events, Duration::from_secs(3), is_online).await;
+    sim_a.bulbs()[0].set_accepting(false).await;
+    collect_until(&events, Duration::from_secs(3), |event| {
+        matches!(
+            event,
+            BackendEvent::ConnectionChanged {
+                state: ConnectionState::Unavailable(_),
+                ..
+            }
+        )
+    })
+    .await;
+    (commands, events, manager, sim_a, info.id.to_string())
 }
 
 fn loopback(addr: std::net::SocketAddr) -> std::net::SocketAddr {

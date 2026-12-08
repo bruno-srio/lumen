@@ -33,7 +33,9 @@ pub fn parse_probe_address(text: &str) -> Option<SocketAddr> {
         return None;
     };
     match addr {
-        SocketAddr::V4(addr) if is_lan_ipv4(*addr.ip()) => Some(SocketAddr::V4(addr)),
+        SocketAddr::V4(addr) if is_lan_ipv4(*addr.ip()) && addr.port() == DISCOVERY_PORT => {
+            Some(SocketAddr::V4(addr))
+        }
         _ => None,
     }
 }
@@ -157,6 +159,13 @@ mod tests {
         assert_eq!(clamp_sleep_minutes(0.0), None);
         assert_eq!(clamp_sleep_minutes(721.0), None);
         assert_eq!(clamp_sleep_minutes(f64::NAN), None);
+    }
+
+    #[test]
+    fn probe_address_requires_the_yeelight_discovery_port() {
+        assert!(parse_probe_address("192.168.1.5").is_some());
+        assert!(parse_probe_address("172.16.0.1:1982").is_some());
+        assert!(parse_probe_address("192.168.1.5:9999").is_none());
     }
 
     #[test]

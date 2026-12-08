@@ -322,6 +322,6 @@ Writing this record does not improve that posture. The installed versions are th
 - https://github.com/z-galaxy/zbus/issues/2043
 - https://github.com/gettext-rs/gettext-rs/issues/64
 - https://github.com/taiki-e/pin-project-lite/blob/v0.2.19/CHANGELOG.md
-- Application assessment: [SECURITY_AUDIT.md](../../runs/lumen-973a26da/SECURITY_AUDIT.md)
-- Remediation: [REMEDIATION_REPORT.md](../../runs/lumen-973a26da/REMEDIATION_REPORT.md)
-- Independent verification: [SECURITY_REAUDIT.md](../../runs/lumen-973a26da/SECURITY_REAUDIT.md)
+- Application assessment: [SECURITY_AUDIT.md](../../runs/lumen-2026-12-03/SECURITY_AUDIT.md)
+- Remediation: [REMEDIATION_REPORT.md](../../runs/lumen-2026-12-03/REMEDIATION_REPORT.md)
+- Independent verification: [SECURITY_REAUDIT.md](../../runs/lumen-2026-12-03/SECURITY_REAUDIT.md)

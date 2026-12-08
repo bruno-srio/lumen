@@ -400,7 +400,17 @@ impl Window {
         self.update_page();
     }
 
+    fn device_online(&self, id: &str) -> bool {
+        self.imp()
+            .devices
+            .find(id)
+            .is_some_and(|device| device.online())
+    }
+
     fn send_power(&self, id: &str, on: bool) {
+        if !self.device_online(id) {
+            return;
+        }
         if let Some(backend) = self.imp().backend.get() {
             backend.send(BackendCommand::SetPower {
                 id: DeviceId::new(id),
@@ -410,6 +420,9 @@ impl Window {
     }
 
     fn send_brightness(&self, id: &str, brightness: u8) {
+        if !self.device_online(id) {
+            return;
+        }
         if let Some(backend) = self.imp().backend.get() {
             backend.send(BackendCommand::SetBrightness {
                 id: DeviceId::new(id),
@@ -419,6 +432,9 @@ impl Window {
     }
 
     fn send_tint(&self, id: &str, choice: TintChoice) {
+        if !self.device_online(id) {
+            return;
+        }
         let color = match choice {
             TintChoice::Hsv { hue, sat } => ColorUpdate::Hsv { hue, sat },
             TintChoice::Temperature(kelvin) => ColorUpdate::Temperature(kelvin),
@@ -432,6 +448,9 @@ impl Window {
     }
 
     fn send_effect(&self, id: &str, preset: EffectPreset) {
+        if !self.device_online(id) {
+            return;
+        }
         if let Some(device) = self.imp().devices.find(id) {
             device.set_flowing(true);
             device.refresh_status();
@@ -445,6 +464,9 @@ impl Window {
     }
 
     fn send_stop_effect(&self, id: &str) {
+        if !self.device_online(id) {
+            return;
+        }
         if let Some(device) = self.imp().devices.find(id) {
             device.set_flowing(false);
             device.refresh_status();
@@ -457,6 +479,9 @@ impl Window {
     }
 
     fn send_sleep(&self, id: &str, minutes: Option<u32>) {
+        if !self.device_online(id) {
+            return;
+        }
         let minutes = match minutes {
             Some(value) => match clamp_sleep_minutes(value as f64) {
                 Some(minutes) => Some(minutes),
@@ -745,7 +770,7 @@ impl Window {
             if let Some(store) = window.imp().store.get() {
                 store.set_custom_name(&id, custom);
             }
-            if save_on_bulb && trimmed.is_ascii() {
+            if save_on_bulb && trimmed.is_ascii() && window.device_online(&id) {
                 device.set_bulb_name(trimmed.clone());
                 device.recompute_name();
                 if let Some(backend) = window.imp().backend.get() {

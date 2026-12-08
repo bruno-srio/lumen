@@ -144,8 +144,12 @@ pub enum BackendEvent {
 struct Running {
     tx: mpsc::Sender<DeviceCommand>,
     addr: SocketAddr,
+    /// Last socket whose `get_prop` returned power or brightness.
+    verified: Option<SocketAddr>,
     /// While set, an advertisement must not move this device to another address.
     hold_address: bool,
+    /// Advertisement for an address that has not completed a property sync.
+    pending_seen: Option<DiscoveryInfo>,
 }
 
 /// Runs until `Shutdown` or until the command channel closes.
@@ -204,8 +208,8 @@ pub async fn run(
                         });
                     }
                     Ok(BackendCommand::Track { id, addr, support, model }) => {
-                        let caps = Capabilities::from_support(&support, &model);
-                        ensure_device(&mut devices, id, addr, caps, &device_tx, &config);
+                        let info = track_discovery(id, addr, support, model);
+                        ensure_device(&mut devices, &info, &device_tx, &config);
                     }
                     Ok(BackendCommand::SetPower { id, on }) => {
                         send_device(&devices, &id, DeviceCommand::SetPower(on));
@@ -275,15 +279,7 @@ pub async fn run(
                 if let SocketAddr::V4(location) = info.location {
                     pending_probes.remove(location.ip());
                 }
-                let caps = Capabilities::from_support(&info.support, &info.model);
-                let admitted = ensure_device(
-                    &mut devices,
-                    info.id.clone(),
-                    info.location,
-                    caps,
-                    &device_tx,
-                    &config,
-                );
+                let admitted = ensure_device(&mut devices, &info, &device_tx, &config);
                 if !admitted {
                     continue;
                 }
@@ -294,24 +290,48 @@ pub async fn run(
                 }).await;
             }
             Some((id, event)) = device_rx.recv() => {
-                if let Some(running) = devices.get_mut(&id) {
+                let pending_seen = if let Some(running) = devices.get_mut(&id) {
                     match &event {
+                        DeviceEvent::Synchronized(addr) => {
+                            running.hold_address = true;
+                            if running.addr == *addr {
+                                running.verified = Some(*addr);
+                                running
+                                    .pending_seen
+                                    .take()
+                                    .filter(|info| info.location == *addr)
+                            } else {
+                                None
+                            }
+                        }
                         DeviceEvent::Connection(ConnectionState::Online) => {
                             running.hold_address = true;
+                            None
                         }
                         DeviceEvent::Connection(ConnectionState::Unavailable(_)) => {
                             running.hold_address = false;
+                            None
                         }
-                        _ => {}
+                        _ => None,
+                    }
+                } else {
+                    None
+                };
+                let forward = match event {
+                    DeviceEvent::Synchronized(_) => None,
+                    DeviceEvent::Connection(state) => {
+                        Some(BackendEvent::ConnectionChanged { id, state })
+                    }
+                    DeviceEvent::State(state) => Some(BackendEvent::StateChanged { id, state }),
+                    DeviceEvent::Failed(reason) => Some(BackendEvent::CommandFailed { id, reason }),
+                };
+                if let Some(mapped) = forward {
+                    if events.send(mapped).await.is_err() {
+                        break;
                     }
                 }
-                let mapped = match event {
-                    DeviceEvent::Connection(state) => BackendEvent::ConnectionChanged { id, state },
-                    DeviceEvent::State(state) => BackendEvent::StateChanged { id, state },
-                    DeviceEvent::Failed(reason) => BackendEvent::CommandFailed { id, reason },
-                };
-                if events.send(mapped).await.is_err() {
-                    break;
+                if let Some(info) = pending_seen {
+                    let _ = events.send(BackendEvent::DeviceSeen(info)).await;
                 }
             }
         }
@@ -333,15 +353,39 @@ fn send_device(devices: &HashMap<DeviceId, Running>, id: &DeviceId, command: Dev
     }
 }
 
-/// Returns whether the advertisement should be shown and stored.
-fn ensure_device(
-    devices: &mut HashMap<DeviceId, Running>,
+fn track_discovery(
     id: DeviceId,
     addr: SocketAddr,
-    caps: Capabilities,
+    support: Vec<String>,
+    model: String,
+) -> DiscoveryInfo {
+    DiscoveryInfo {
+        id,
+        location: addr,
+        model,
+        fw_ver: String::new(),
+        support,
+        power: None,
+        bright: None,
+        color_mode: None,
+        ct: None,
+        rgb: None,
+        hue: None,
+        sat: None,
+        name: String::new(),
+        max_age: None,
+    }
+}
+
+/// Returns whether discovery metadata should be shown and persisted now.
+fn ensure_device(
+    devices: &mut HashMap<DeviceId, Running>,
+    info: &DiscoveryInfo,
     device_tx: &mpsc::Sender<(DeviceId, DeviceEvent)>,
     config: &ManagerConfig,
 ) -> bool {
+    let id = info.id.clone();
+    let addr = info.location;
     if !acceptable_id(id.as_str()) {
         debug!("refusing a device id that is empty or too long");
         return false;
@@ -350,6 +394,7 @@ fn ensure_device(
         debug!("refusing control connection to {addr}");
         return false;
     }
+    let caps = Capabilities::from_support(&info.support, &info.model);
     if let Some(existing) = devices.get_mut(&id) {
         if existing.addr != addr {
             if existing.hold_address {
@@ -361,6 +406,14 @@ fn ensure_device(
             }
             existing.addr = addr;
             existing.hold_address = true;
+            existing.pending_seen = Some(info.clone());
+            let _ = existing.tx.try_send(DeviceCommand::SetCapabilities(caps));
+            return false;
+        }
+        if existing.verified != Some(addr) || existing.pending_seen.is_some() {
+            existing.pending_seen = Some(info.clone());
+            let _ = existing.tx.try_send(DeviceCommand::SetCapabilities(caps));
+            return false;
         }
         let _ = existing.tx.try_send(DeviceCommand::SetCapabilities(caps));
         return true;
@@ -390,7 +443,9 @@ fn ensure_device(
         Running {
             tx,
             addr,
+            verified: None,
             hold_address: true,
+            pending_seen: None,
         },
     );
     true

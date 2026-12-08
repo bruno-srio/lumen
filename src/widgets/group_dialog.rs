@@ -85,7 +85,14 @@ impl GroupDialog {
             if response != "save" {
                 return;
             }
-            let name = dialog.imp().name_entry.text().trim().to_string();
+            let name: String = dialog
+                .imp()
+                .name_entry
+                .text()
+                .trim()
+                .chars()
+                .take(64)
+                .collect();
             if name.is_empty() {
                 return;
             }
