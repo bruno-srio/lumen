@@ -27,6 +27,8 @@ LUMEN_WORK="$HOME/SomeOtherLocation/Lumen" ./scripts/lumen check
 
 The script exits with Cargo's status. If GTK is missing and Toolbox is missing, it exits 127. If Toolbox is installed but the container does not exist, it exits 1.
 
+rust-analyzer does not call `./scripts/lumen`. Its workspace settings run `scripts/ra-check.sh` instead, which uses host Cargo when GTK and `blueprint-compiler` are installed and the Toolbox otherwise. If the container is missing, that script prints a Cargo diagnostic naming `./scripts/lumen bootstrap` rather than an empty failure. A host `cargo check` that still cannot find `blueprint-compiler` exits from `build.rs` with the same commands and no Rust backtrace.
+
 Without a display, run `xvfb-run cargo test -p lumen` where the libraries are installed.
 
 To try the app without bulbs, run `cargo run -p yeelight-sim` in another terminal, then start Lumen and search again. A simulator left running is found on refresh. `./scripts/lumen stop` ends one that the script started. See [TESTING.md](TESTING.md) for the simulator flags.

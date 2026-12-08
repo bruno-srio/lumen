@@ -1,11 +1,6 @@
 {
   "rust-analyzer.check.overrideCommand": [
-    "toolbox",
-    "run",
-    "-c",
-    "yeelight-dev",
-    "--",
-    "cargo",
+    "scripts/ra-check.sh",
     "check",
     "--workspace",
     "--all-targets",
@@ -13,12 +8,7 @@
     "--keep-going"
   ],
   "rust-analyzer.cargo.buildScripts.overrideCommand": [
-    "toolbox",
-    "run",
-    "-c",
-    "yeelight-dev",
-    "--",
-    "cargo",
+    "scripts/ra-check.sh",
     "check",
     "--quiet",
     "--workspace",
