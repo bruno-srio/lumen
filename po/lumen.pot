@@ -127,39 +127,39 @@ msgstr ""
 msgid "Not responding — turn the light off and on at the wall switch."
 msgstr ""
 
-#: src/widgets/mod.rs:37
+#: src/widgets/mod.rs:38
 msgid "General"
 msgstr ""
 
-#: src/widgets/mod.rs:39 src/widgets/mod.rs:42
+#: src/widgets/mod.rs:40 src/widgets/mod.rs:43
 msgid "Search for Lights"
 msgstr ""
 
-#: src/widgets/mod.rs:44
+#: src/widgets/mod.rs:45
 msgid "Rename Focused Light"
 msgstr ""
 
-#: src/widgets/mod.rs:48 src/widgets/window.rs:240
+#: src/widgets/mod.rs:49 src/widgets/window.rs:240
 msgid "Keyboard Shortcuts"
 msgstr ""
 
-#: src/widgets/mod.rs:52
+#: src/widgets/mod.rs:53
 msgid "Close Window"
 msgstr ""
 
-#: src/widgets/mod.rs:56 src/widgets/window.rs:232
+#: src/widgets/mod.rs:57 src/widgets/window.rs:232
 msgid "All Lights On"
 msgstr ""
 
-#: src/widgets/mod.rs:60 src/widgets/window.rs:233
+#: src/widgets/mod.rs:61 src/widgets/window.rs:233
 msgid "All Lights Off"
 msgstr ""
 
-#: src/widgets/mod.rs:63
+#: src/widgets/mod.rs:64
 msgid "Quit"
 msgstr ""
 
-#: src/widgets/mod.rs:74
+#: src/widgets/mod.rs:75
 msgid "Control Yeelight lights on your local network."
 msgstr ""
 
@@ -420,7 +420,7 @@ msgstr ""
 msgid "Lights"
 msgstr ""
 
-#: src/widgets/window.blp:135
+#: src/widgets/window.blp:135 src/widgets/group_chips.rs:558
 msgid "Groups"
 msgstr ""
 
@@ -434,6 +434,22 @@ msgstr ""
 
 #: src/widgets/device_card.blp:52
 msgid "No group"
+msgstr ""
+
+#: src/widgets/group_chips.rs:118
+msgid "+{count} more"
+msgstr ""
+
+#: src/widgets/group_chips.rs:123
+msgid "{count} more group"
+msgstr ""
+
+#: src/widgets/group_chips.rs:125
+msgid "{count} more groups"
+msgstr ""
+
+#: src/widgets/group_chips.rs:130
+msgid "Group: {name}"
 msgstr ""
 
 #: src/widgets/device_card.blp:109

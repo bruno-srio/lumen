@@ -127,39 +127,39 @@ msgstr "A lâmpada encerrou a conexão."
 msgid "Not responding — turn the light off and on at the wall switch."
 msgstr "Sem resposta — desligue e ligue a lâmpada no interruptor."
 
-#: src/widgets/mod.rs:37
+#: src/widgets/mod.rs:38
 msgid "General"
 msgstr "Geral"
 
-#: src/widgets/mod.rs:39 src/widgets/mod.rs:42
+#: src/widgets/mod.rs:40 src/widgets/mod.rs:43
 msgid "Search for Lights"
 msgstr "Procurar lâmpadas"
 
-#: src/widgets/mod.rs:44
+#: src/widgets/mod.rs:45
 msgid "Rename Focused Light"
 msgstr "Renomear a lâmpada em foco"
 
-#: src/widgets/mod.rs:48 src/widgets/window.rs:240
+#: src/widgets/mod.rs:49 src/widgets/window.rs:240
 msgid "Keyboard Shortcuts"
 msgstr "Atalhos de teclado"
 
-#: src/widgets/mod.rs:52
+#: src/widgets/mod.rs:53
 msgid "Close Window"
 msgstr "Fechar janela"
 
-#: src/widgets/mod.rs:56 src/widgets/window.rs:232
+#: src/widgets/mod.rs:57 src/widgets/window.rs:232
 msgid "All Lights On"
 msgstr "Ligar todas"
 
-#: src/widgets/mod.rs:60 src/widgets/window.rs:233
+#: src/widgets/mod.rs:61 src/widgets/window.rs:233
 msgid "All Lights Off"
 msgstr "Desligar todas"
 
-#: src/widgets/mod.rs:63
+#: src/widgets/mod.rs:64
 msgid "Quit"
 msgstr "Sair"
 
-#: src/widgets/mod.rs:74
+#: src/widgets/mod.rs:75
 msgid "Control Yeelight lights on your local network."
 msgstr "Controle lâmpadas Yeelight na rede local."
 
@@ -426,7 +426,7 @@ msgstr "Como ativar o Controle LAN"
 msgid "Lights"
 msgstr "Lâmpadas"
 
-#: src/widgets/window.blp:135
+#: src/widgets/window.blp:135 src/widgets/group_chips.rs:558
 msgid "Groups"
 msgstr "Grupos"
 
@@ -441,6 +441,22 @@ msgstr "Agrupe lâmpadas para que um interruptor controle um cômodo."
 #: src/widgets/device_card.blp:52
 msgid "No group"
 msgstr "Sem grupo"
+
+#: src/widgets/group_chips.rs:118
+msgid "+{count} more"
+msgstr "+{count} a mais"
+
+#: src/widgets/group_chips.rs:123
+msgid "{count} more group"
+msgstr "mais {count} grupo"
+
+#: src/widgets/group_chips.rs:125
+msgid "{count} more groups"
+msgstr "mais {count} grupos"
+
+#: src/widgets/group_chips.rs:130
+msgid "Group: {name}"
+msgstr "Grupo: {name}"
 
 #: src/widgets/device_card.blp:109
 msgid "Device Menu"

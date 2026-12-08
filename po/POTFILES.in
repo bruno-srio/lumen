@@ -9,6 +9,7 @@ src/widgets/color_popover.rs
 src/widgets/rename_dialog.rs
 src/widgets/device_details.rs
 src/widgets/group_card.rs
+src/widgets/group_chips.rs
 src/widgets/group_dialog.rs
 src/widgets/window.blp
 src/widgets/device_card.blp

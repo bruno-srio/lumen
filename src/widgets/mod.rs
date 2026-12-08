@@ -2,6 +2,7 @@ mod color_popover;
 mod device_card;
 mod device_details;
 mod group_card;
+mod group_chips;
 mod group_dialog;
 mod rename_dialog;
 mod window;

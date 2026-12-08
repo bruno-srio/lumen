@@ -3,6 +3,20 @@
   padding: 16px;
 }
 
+/* Compact membership chips. The wash follows the theme foreground so light
+   and dark stay in contrast without a hardcoded accent. */
+.group-chip {
+  padding: 2px 8px 2px 4px;
+  border-radius: 9999px;
+  background-color: alpha(currentColor, 0.1);
+}
+
+button.group-overflow {
+  min-height: 0;
+  min-width: 0;
+  padding: 2px 8px;
+}
+
 button.group-icon {
   min-width: 36px;
   min-height: 36px;
