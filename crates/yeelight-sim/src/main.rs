@@ -7,7 +7,11 @@ fn usage() {
          \t[--discovery-port PORT] [--no-multicast] [--stuck-quota] [--latency-ms N]\n\
          \n\
          With no --bulb options, three virtual lights are started:\n\
-         a color bulb, a white bulb, and a color-temperature bulb."
+         a color bulb, a white bulb, and a color-temperature bulb.\n\
+         \n\
+         Discovery and control listen on 127.0.0.1, so Lumen can accept the\n\
+         simulator's ports while it already holds UDP 1982. --no-multicast\n\
+         is accepted and does not open a LAN listener."
     );
 }
 

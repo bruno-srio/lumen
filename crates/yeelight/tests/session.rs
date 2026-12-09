@@ -1213,6 +1213,72 @@ async fn empty_sync_and_notification_do_not_update_the_card() {
     }
 }
 
+#[tokio::test]
+async fn refused_saved_port_is_replaced_while_discovery_port_is_shared() {
+    let sim = start_one("0x0000000000000e11", "Desk").await;
+    let discovery_port = sim.discovery_addr().port();
+    let control_port = sim.bulbs()[0].tcp_addr().port();
+    assert!(sim.discovery_addr().ip().is_loopback());
+
+    let (commands, command_rx) = async_channel::bounded(32);
+    let (event_tx, events) = async_channel::bounded(64);
+    let manager = tokio::spawn(run_manager(
+        command_rx,
+        event_tx,
+        ManagerConfig {
+            searches_per_scan: 2,
+            search_gap: Duration::from_millis(40),
+            listen_adverts: true,
+            discovery_port,
+            extra_search_targets: Vec::new(),
+            connect_timeout: Duration::from_millis(400),
+            command_timeout: Duration::from_millis(400),
+            initial_backoff: Duration::from_millis(40),
+            max_backoff: Duration::from_millis(200),
+            ..ManagerConfig::default()
+        },
+    ));
+
+    commands
+        .send(BackendCommand::Track {
+            id: DeviceId::new("0x0000000000000e11"),
+            addr: "127.0.0.1:1".parse().unwrap(),
+            support: vec!["get_prop".into(), "set_power".into(), "set_bright".into()],
+            model: "color".into(),
+        })
+        .await
+        .unwrap();
+
+    wait_for(&events, Duration::from_secs(2), |event| {
+        matches!(
+            event,
+            BackendEvent::ConnectionChanged {
+                state: ConnectionState::Unavailable(UnavailableReason::Refused),
+                ..
+            }
+        )
+    })
+    .await;
+
+    commands.send(BackendCommand::Scan).await.unwrap();
+
+    let seen = wait_for(&events, Duration::from_secs(3), |event| match event {
+        BackendEvent::DeviceSeen(info) => info.location.port() == control_port,
+        _ => false,
+    })
+    .await;
+    let BackendEvent::DeviceSeen(info) = seen else {
+        unreachable!()
+    };
+    assert!(info.location.ip().is_loopback());
+    assert_eq!(info.name, "Desk");
+    wait_for(&events, Duration::from_secs(3), is_online).await;
+
+    let _ = commands.send(BackendCommand::Shutdown).await;
+    let _ = manager.await;
+    sim.shutdown().await;
+}
+
 async fn online_then_unavailable(
     id: &str,
 ) -> (

@@ -1,9 +1,11 @@
 //! Virtual Yeelight bulbs that speak the real LAN protocol.
 //!
-//! The simulator answers unicast `M-SEARCH` on its discovery port and, when
-//! asked, also joins the Yeelight multicast group. Each bulb accepts the same
-//! JSON commands as hardware, including the four-connection and per-minute
-//! command limits.
+//! The simulator answers unicast `M-SEARCH` on loopback. Lumen accepts a
+//! control port other than 55443 only there, and Lumen itself listens on UDP
+//! 1982. Binding discovery to 127.0.0.1 delivers those searches to this
+//! process instead of sharing them with Lumen's wildcard socket. Each bulb
+//! accepts the same JSON commands as hardware, including the four-connection
+//! and per-minute command limits.
 
 use serde_json::{json, Value};
 use std::net::{Ipv4Addr, SocketAddr};
@@ -13,10 +15,11 @@ use std::time::Duration;
 use tokio::io::{AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream, UdpSocket};
 use tokio::sync::{mpsc, watch, Mutex};
+use tracing::debug;
 use yeelight::{
-    encode_error, encode_notification, encode_ok, encode_result_strings, format_notify,
-    format_search_response, parse_client_message, read_limited_line, ColorMode, DeviceId,
-    DiscoveryInfo, LightState, LineRead, DISCOVERY_PORT, MAX_MESSAGE_BYTES, MULTICAST_ADDR,
+    encode_error, encode_notification, encode_ok, encode_result_strings, format_search_response,
+    parse_client_message, read_limited_line, ColorMode, DeviceId, DiscoveryInfo, LightState,
+    LineRead, DISCOVERY_PORT, MAX_MESSAGE_BYTES,
 };
 
 const MAX_CONNECTIONS: usize = 4;
@@ -138,6 +141,8 @@ pub fn default_bulbs() -> Vec<BulbSpec> {
 #[derive(Clone, Debug)]
 pub struct SimConfig {
     pub discovery_port: u16,
+    /// Kept so existing command lines still parse. Discovery is loopback-only
+    /// either way, because a LAN reply cannot satisfy Lumen's port check.
     pub multicast: bool,
     pub bulbs: Vec<BulbSpec>,
     pub stuck_quota: bool,
@@ -225,10 +230,14 @@ impl SimNetwork {
         for spec in config.bulbs.clone() {
             bulbs.push(spawn_bulb(spec, &config, shutdown_rx.clone()).await?);
         }
-        let discovery = bind_discovery(config.discovery_port, config.multicast).await?;
+        let discovery = bind_discovery(config.discovery_port).await?;
         let discovery_addr = discovery.local_addr()?;
         let bulbs_for_discovery = bulbs.clone();
         let mut shutdown_discovery = shutdown_rx;
+        debug!(
+            multicast = config.multicast,
+            "simulator discovery stays on {discovery_addr}"
+        );
         tokio::spawn(async move {
             let mut buf = [0u8; 2048];
             loop {
@@ -249,9 +258,6 @@ impl SimNetwork {
                 }
             }
         });
-        if config.multicast {
-            announce(&bulbs).await;
-        }
         Ok(Self {
             discovery_addr,
             bulbs,
@@ -339,8 +345,7 @@ async fn spawn_bulb(
     mut shutdown: watch::Receiver<bool>,
 ) -> std::io::Result<SimBulb> {
     let initial_port = spec.tcp_port;
-    let listener =
-        TcpListener::bind(SocketAddr::from((Ipv4Addr::UNSPECIFIED, initial_port))).await?;
+    let listener = TcpListener::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, initial_port))).await?;
     let addr = listener.local_addr()?;
     let (accepting, mut accepting_rx) = watch::channel(true);
     let (kick, kick_rx) = watch::channel(0u64);
@@ -827,8 +832,7 @@ fn arg_u32(params: &[Value], index: usize) -> Option<u32> {
 
 async fn bind_tcp(port: u16) -> TcpListener {
     loop {
-        if let Ok(listener) =
-            TcpListener::bind(SocketAddr::from((Ipv4Addr::UNSPECIFIED, port))).await
+        if let Ok(listener) = TcpListener::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, port))).await
         {
             return listener;
         }
@@ -836,7 +840,15 @@ async fn bind_tcp(port: u16) -> TcpListener {
     }
 }
 
-async fn bind_discovery(port: u16, multicast: bool) -> std::io::Result<UdpSocket> {
+/// Bind discovery on loopback so it wins over Lumen's `0.0.0.0:1982` socket.
+///
+/// Both sockets set `SO_REUSEPORT`. The kernel then load-balances unicast to
+/// `0.0.0.0:1982` across every wildcard listener, and about half of Lumen's
+/// loopback searches never reach the simulator. A socket bound to `127.0.0.1`
+/// is a more specific match, so those searches are delivered here. The reply
+/// source is then `127.0.0.1`, which is also the only control address Lumen
+/// will accept for an ephemeral port.
+async fn bind_discovery(port: u16) -> std::io::Result<UdpSocket> {
     let socket = socket2::Socket::new(
         socket2::Domain::IPV4,
         socket2::Type::DGRAM,
@@ -845,30 +857,14 @@ async fn bind_discovery(port: u16, multicast: bool) -> std::io::Result<UdpSocket
     socket.set_reuse_address(true)?;
     let _ = socket.set_reuse_port(true);
     socket.set_nonblocking(true)?;
-    socket.bind(&SocketAddr::from((Ipv4Addr::UNSPECIFIED, port)).into())?;
-    if multicast {
-        socket.join_multicast_v4(&MULTICAST_ADDR, &Ipv4Addr::UNSPECIFIED)?;
-    }
+    socket.bind(&SocketAddr::from((Ipv4Addr::LOCALHOST, port)).into())?;
     UdpSocket::from_std(socket.into())
 }
 
 async fn reply_search(socket: &UdpSocket, peer: SocketAddr, bulbs: &[SimBulb]) {
-    let source_ip = route_ip(peer);
     for bulb in bulbs {
-        let message = format_search_response(&discovery_info(bulb, source_ip));
+        let message = format_search_response(&discovery_info(bulb, Ipv4Addr::LOCALHOST));
         let _ = socket.send_to(message.as_bytes(), peer).await;
-    }
-}
-
-async fn announce(bulbs: &[SimBulb]) {
-    let Ok(socket) = bind_discovery(0, true).await else {
-        return;
-    };
-    let target = SocketAddr::from((MULTICAST_ADDR, DISCOVERY_PORT));
-    let source_ip = route_ip(target);
-    for bulb in bulbs {
-        let message = format_notify(&discovery_info(bulb, source_ip));
-        let _ = socket.send_to(message.as_bytes(), target).await;
     }
 }
 
@@ -893,15 +889,72 @@ fn discovery_info(bulb: &SimBulb, host: Ipv4Addr) -> DiscoveryInfo {
     }
 }
 
-fn route_ip(peer: SocketAddr) -> Ipv4Addr {
-    if let Ok(socket) = std::net::UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)) {
-        if socket.connect(peer).is_ok() {
-            if let Ok(SocketAddr::V4(addr)) = socket.local_addr() {
-                if !addr.ip().is_unspecified() {
-                    return *addr.ip();
-                }
-            }
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration as StdDuration;
+    use yeelight::{allows_control, search_request, validate_discovery};
+
+    #[tokio::test]
+    async fn wildcard_listener_does_not_hide_loopback_discovery() {
+        let wildcard = socket2::Socket::new(
+            socket2::Domain::IPV4,
+            socket2::Type::DGRAM,
+            Some(socket2::Protocol::UDP),
+        )
+        .unwrap();
+        wildcard.set_reuse_address(true).unwrap();
+        let _ = wildcard.set_reuse_port(true);
+        wildcard.set_nonblocking(true).unwrap();
+        wildcard
+            .bind(&SocketAddr::from((Ipv4Addr::UNSPECIFIED, 0)).into())
+            .unwrap();
+        let port = wildcard.local_addr().unwrap().as_socket().unwrap().port();
+
+        let network = SimNetwork::start(SimConfig {
+            discovery_port: port,
+            multicast: true,
+            bulbs: vec![BulbSpec::color("0x000000000000a011", "Desk")],
+            ..SimConfig::default()
+        })
+        .await
+        .expect("simulator binds loopback beside the wildcard socket");
+
+        let control = network.bulbs()[0].tcp_addr();
+        assert!(control.ip().is_loopback());
+        assert!(allows_control(control));
+        assert!(network.discovery_addr().ip().is_loopback());
+
+        let search = tokio::net::UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0))
+            .await
+            .unwrap();
+        for _ in 0..20 {
+            search
+                .send_to(search_request().as_bytes(), (Ipv4Addr::LOCALHOST, port))
+                .await
+                .unwrap();
+            let mut buf = [0u8; 2048];
+            let (len, source) =
+                tokio::time::timeout(StdDuration::from_millis(300), search.recv_from(&mut buf))
+                    .await
+                    .expect("loopback search reached the simulator")
+                    .unwrap();
+            let text = std::str::from_utf8(&buf[..len]).unwrap();
+            let std::net::IpAddr::V4(source_ip) = source.ip() else {
+                panic!("discovery reply was not IPv4");
+            };
+            let info = validate_discovery(text, source_ip).expect("acceptable advertisement");
+            assert_eq!(info.location, control);
+            assert!(allows_control(info.location));
         }
+
+        tokio::time::timeout(
+            StdDuration::from_millis(300),
+            tokio::net::TcpStream::connect(control),
+        )
+        .await
+        .expect("control port should accept loopback")
+        .unwrap();
+        network.shutdown().await;
     }
-    Ipv4Addr::LOCALHOST
 }
