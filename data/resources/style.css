@@ -11,7 +11,9 @@
   background-color: alpha(currentColor, 0.1);
 }
 
-button.group-overflow {
+button.group-overflow,
+menubutton.group-overflow,
+menubutton.group-overflow > button {
   min-height: 0;
   min-width: 0;
   padding: 2px 10px;

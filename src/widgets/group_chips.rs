@@ -442,29 +442,26 @@ mod imp {
     }
 }
 
-fn tallest_one(widget: &gtk::Widget) -> i32 {
-    let (_, natural, _, _) = widget.measure(gtk::Orientation::Vertical, -1);
-    natural
-}
-
-/// One row, as tall as the chips. The overflow button is drawn inside that
-/// height, so extra memberships cannot make the card taller.
+/// One row. Chips set the height, and a visible overflow button can raise it
+/// to its own minimum. Allocating the button shorter than that minimum makes
+/// GTK measure the button and its label below the size they report.
 fn packed_row_height(
     line: &[(ChipSlot, i32)],
     chips: &[gtk::Widget],
     overflow: Option<&gtk::Widget>,
 ) -> i32 {
-    let chip_height = tallest(chips);
-    if chip_height > 0 {
-        return chip_height;
-    }
+    let mut height = tallest(chips);
     let uses_overflow = line
         .iter()
         .any(|(slot, _)| matches!(slot, ChipSlot::Overflow));
     if uses_overflow {
         if let Some(overflow) = overflow {
-            return tallest_one(overflow);
+            let (minimum, _, _, _) = overflow.measure(gtk::Orientation::Vertical, -1);
+            height = height.max(minimum);
         }
+    }
+    if height > 0 {
+        return height;
     }
     0
 }
@@ -950,6 +947,7 @@ mod tests {
     #[test]
     fn an_exceptionally_long_name_stays_reachable() {
         with_gtk(|| {
+            load_chip_css();
             let long = "The extraordinarily long name of the upstairs landing light group";
             let names = [long, "Bed", "Desk", "Kitchen"];
             let marks: Vec<_> = names.iter().copied().map(sample).collect();

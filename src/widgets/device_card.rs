@@ -616,6 +616,7 @@ mod tests {
     fn group_count_does_not_change_the_card_height() {
         with_gtk(|| {
             ensure_resources();
+            crate::widgets::load_css();
             let device = DeviceObject::new("0x1");
             device.set_has_brightness(true);
             device.set_has_tint(true);
