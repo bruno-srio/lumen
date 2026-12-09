@@ -6,12 +6,7 @@ use gtk::subclass::prelude::*;
 use std::cell::{Cell, OnceCell, RefCell};
 
 /// Gap between chips, in logical pixels.
-const CHIP_SPACING: i32 = 4;
-/// Gap between wrapped lines.
-const LINE_SPACING: i32 = 4;
-/// How many lines the card will grow before the rest move into the popover.
-/// The count of chips on those lines follows the width, not a fixed quota.
-const MAX_CHIP_LINES: usize = 2;
+const CHIP_SPACING: i32 = 6;
 /// Natural width prefers about four chips. Wider cards still show more.
 const NATURAL_LINE_CHIPS: usize = 4;
 /// Long names ellipsize instead of stretching the card. The full name stays
@@ -25,93 +20,109 @@ enum ChipSlot {
     Overflow,
 }
 
-/// Wrap `items` into at most `max_lines`. An item wider than the line occupies
-/// that line alone and is reported at `line_width` so the label can ellipsize.
-/// Returns `None` when the items need another line.
-fn wrap_items(
-    items: &[(ChipSlot, i32)],
-    line_width: i32,
-    spacing: i32,
-    max_lines: usize,
-) -> Option<Vec<Vec<(ChipSlot, i32)>>> {
-    if items.is_empty() {
-        return Some(Vec::new());
+fn used_width(widths: &[i32], spacing: i32) -> i32 {
+    if widths.is_empty() {
+        return 0;
     }
-    if max_lines == 0 || line_width <= 0 {
-        return None;
-    }
-    let spacing = spacing.max(0);
-    let mut lines: Vec<Vec<(ChipSlot, i32)>> = Vec::new();
-    let mut current: Vec<(ChipSlot, i32)> = Vec::new();
-    let mut used = 0i32;
-    for &(slot, preferred) in items {
-        let preferred = preferred.max(0);
-        let fits_open_line = if current.is_empty() {
-            true
-        } else {
-            preferred <= line_width
-                && used.saturating_add(spacing).saturating_add(preferred) <= line_width
-        };
-        if !fits_open_line {
-            // `lines` holds closed lines. Starting another one is one more than that.
-            if lines.len() + 1 >= max_lines {
-                return None;
-            }
-            lines.push(std::mem::take(&mut current));
-            used = 0;
-        }
-        let placed = if current.is_empty() {
-            preferred.min(line_width)
-        } else {
-            preferred
-        };
-        if !current.is_empty() {
-            used = used.saturating_add(spacing);
-        }
-        used = used.saturating_add(placed);
-        current.push((slot, placed));
-    }
-    if !current.is_empty() {
-        lines.push(current);
-    }
-    Some(lines)
+    let sum = widths
+        .iter()
+        .fold(0i32, |total, width| total.saturating_add((*width).max(0)));
+    let gaps = spacing
+        .max(0)
+        .saturating_mul(widths.len().saturating_sub(1) as i32);
+    sum.saturating_add(gaps)
 }
 
-/// Chips that fit in `line_width` across `max_lines`, then a `+N more` slot
-/// when the rest do not fit. Visible chips are always a prefix of `chip_widths`,
-/// so the popover can show the suffix without dropping a name.
-fn pack_chip_lines(
+/// One horizontal row. Chips that fit keep their measured width. When the rest
+/// do not fit, the row ends with the overflow slot and the visible chips stay
+/// a prefix, so the popover can show the suffix without dropping a name.
+/// A chip wider than the remaining space is shrunk so its label can ellipsize.
+/// Nothing is placed on a second line.
+fn pack_chip_line(
     chip_widths: &[i32],
     line_width: i32,
     spacing: i32,
-    max_lines: usize,
     overflow_width: i32,
-) -> Vec<Vec<(ChipSlot, i32)>> {
-    if chip_widths.is_empty() || max_lines == 0 || line_width <= 0 {
+) -> Vec<(ChipSlot, i32)> {
+    if chip_widths.is_empty() || line_width <= 0 {
         return Vec::new();
     }
-    let chips: Vec<(ChipSlot, i32)> = chip_widths
+    let spacing = spacing.max(0);
+    let widths: Vec<i32> = chip_widths
         .iter()
         .copied()
-        .enumerate()
-        .map(|(index, width)| (ChipSlot::Chip(index), width))
+        .map(|width| width.max(0))
         .collect();
-    if let Some(lines) = wrap_items(&chips, line_width, spacing, max_lines) {
-        return lines;
+    let overflow_width = overflow_width.max(0);
+    if used_width(&widths, spacing) <= line_width {
+        return widths
+            .into_iter()
+            .enumerate()
+            .map(|(index, width)| (ChipSlot::Chip(index), width))
+            .collect();
     }
-    let mut best = Vec::new();
-    for count in 0..chips.len() {
-        let mut items = chips[..count].to_vec();
-        items.push((ChipSlot::Overflow, overflow_width.max(0)));
-        match wrap_items(&items, line_width, spacing, max_lines) {
-            Some(lines) => best = lines,
-            None => break,
+    if widths.len() == 1 {
+        return vec![(ChipSlot::Chip(0), widths[0].min(line_width).max(1))];
+    }
+    if overflow_width == 0 {
+        return pack_without_overflow(&widths, line_width, spacing);
+    }
+    let mut best = 0usize;
+    for count in 1..widths.len() {
+        let width = used_width(&widths[..count], spacing)
+            .saturating_add(spacing)
+            .saturating_add(overflow_width);
+        if width <= line_width {
+            best = count;
+        } else {
+            break;
         }
     }
-    if best.is_empty() {
-        return vec![vec![(ChipSlot::Overflow, line_width.max(1))]];
+    if best > 0 {
+        let mut line: Vec<(ChipSlot, i32)> = widths
+            .iter()
+            .take(best)
+            .enumerate()
+            .map(|(index, width)| (ChipSlot::Chip(index), *width))
+            .collect();
+        line.push((ChipSlot::Overflow, overflow_width));
+        return line;
     }
-    best
+    if line_width <= overflow_width {
+        return vec![(ChipSlot::Overflow, line_width)];
+    }
+    let chip_width = line_width
+        .saturating_sub(spacing)
+        .saturating_sub(overflow_width);
+    if chip_width < 1 {
+        return vec![(ChipSlot::Overflow, overflow_width.min(line_width))];
+    }
+    vec![
+        (ChipSlot::Chip(0), chip_width),
+        (ChipSlot::Overflow, overflow_width),
+    ]
+}
+
+/// Longest complete prefix that fits when there is no overflow button.
+/// The first chip shrinks onto the line when it is wider than `line_width`.
+fn pack_without_overflow(widths: &[i32], line_width: i32, spacing: i32) -> Vec<(ChipSlot, i32)> {
+    let mut best = 0usize;
+    for count in 1..=widths.len() {
+        if used_width(&widths[..count], spacing) <= line_width {
+            best = count;
+        } else {
+            break;
+        }
+    }
+    if best == 0 {
+        return vec![(ChipSlot::Chip(0), widths[0].min(line_width).max(1))];
+    }
+    widths
+        .iter()
+        .take(best)
+        .enumerate()
+        .map(|(index, width)| (ChipSlot::Chip(index), *width))
+        .collect()
 }
 
 fn overflow_text(hidden: usize) -> String {
@@ -131,7 +142,7 @@ fn group_accessible_name(name: &str) -> String {
 }
 
 fn group_chip(mark: &GroupMark) -> gtk::Box {
-    let chip = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+    let chip = gtk::Box::new(gtk::Orientation::Horizontal, 6);
     chip.add_css_class("group-chip");
     chip.set_valign(gtk::Align::Center);
     chip.set_accessible_role(gtk::AccessibleRole::Label);
@@ -214,14 +225,18 @@ fn natural_widths(widgets: &[gtk::Widget]) -> Vec<i32> {
         .collect()
 }
 
-fn natural_line_width(widths: &[i32]) -> i32 {
+fn natural_line_width(widths: &[i32], overflow_width: i32) -> i32 {
     let count = widths.len().min(NATURAL_LINE_CHIPS);
     if count == 0 {
         return 0;
     }
-    let sum: i32 = widths.iter().take(count).sum();
-    let gaps = CHIP_SPACING.saturating_mul(count as i32 - 1);
-    sum.saturating_add(gaps)
+    let mut total: i32 = widths.iter().take(count).sum();
+    let mut gaps = count as i32 - 1;
+    if widths.len() > count {
+        total = total.saturating_add(overflow_width.max(0));
+        gaps += 1;
+    }
+    total.saturating_add(CHIP_SPACING.saturating_mul(gaps.max(0)))
 }
 
 fn widest_minimum(widgets: &[gtk::Widget]) -> i32 {
@@ -238,16 +253,6 @@ fn tallest(widgets: &[gtk::Widget]) -> i32 {
     })
 }
 
-fn lines_height(line_count: usize, row_height: i32) -> i32 {
-    if line_count == 0 || row_height <= 0 {
-        return 0;
-    }
-    let gaps = LINE_SPACING.saturating_mul(line_count as i32 - 1);
-    row_height
-        .saturating_mul(line_count as i32)
-        .saturating_add(gaps)
-}
-
 fn split_children(widget: &gtk::Widget) -> (Vec<gtk::Widget>, Option<gtk::Widget>) {
     let mut chips = Vec::new();
     let mut overflow = None;
@@ -262,11 +267,6 @@ fn split_children(widget: &gtk::Widget) -> (Vec<gtk::Widget>, Option<gtk::Widget
         child = next;
     }
     (chips, overflow)
-}
-
-#[cfg(test)]
-fn slots_of(lines: &[Vec<(ChipSlot, i32)>]) -> Vec<ChipSlot> {
-    lines.iter().flatten().map(|(slot, _)| *slot).collect()
 }
 
 mod imp {
@@ -357,31 +357,27 @@ mod imp {
             if let Some(overflow) = &overflow {
                 measured.push(overflow.clone());
             }
-            if orientation == gtk::Orientation::Horizontal {
-                let minimum = widest_minimum(&measured);
-                let natural = natural_line_width(&natural_widths(&chips)).max(minimum);
-                return (minimum, natural, -1, -1);
-            }
-            let widths = natural_widths(&chips);
-            let width = if for_size < 0 {
-                natural_line_width(&widths).max(1)
-            } else {
-                for_size
-            };
             let reserve = widget
                 .downcast_ref::<super::GroupChips>()
                 .map(|group| group.imp().overflow_reserve.get())
                 .unwrap_or(0);
-            let lines = pack_chip_lines(&widths, width, CHIP_SPACING, MAX_CHIP_LINES, reserve);
-            let line_count = if lines.is_empty() && !chips.is_empty() {
-                1
+            if orientation == gtk::Orientation::Horizontal {
+                let minimum = widest_minimum(&measured);
+                let natural = natural_line_width(&natural_widths(&chips), reserve).max(minimum);
+                return (minimum, natural, -1, -1);
+            }
+            let widths = natural_widths(&chips);
+            let width = if for_size < 0 {
+                natural_line_width(&widths, reserve).max(1)
             } else {
-                lines.len()
+                for_size
             };
-            let height = lines_height(
-                line_count,
-                packed_row_height(&lines, &chips, overflow.as_ref()),
-            );
+            let line = pack_chip_line(&widths, width, CHIP_SPACING, reserve);
+            let height = if line.is_empty() && !chips.is_empty() {
+                tallest(&chips)
+            } else {
+                packed_row_height(&line, &chips, overflow.as_ref())
+            };
             (height, height, -1, -1)
         }
 
@@ -393,19 +389,17 @@ mod imp {
             let (chips, overflow) = split_children(widget);
             let widths = natural_widths(&chips);
             let reserve = group.imp().overflow_reserve.get().max(0);
-            let lines = pack_chip_lines(&widths, width, CHIP_SPACING, MAX_CHIP_LINES, reserve);
+            let line = pack_chip_line(&widths, width, CHIP_SPACING, reserve);
             let mut shown = vec![false; chips.len()];
             let mut overflow_shown = false;
-            for line in &lines {
-                for (slot, _) in line {
-                    match *slot {
-                        ChipSlot::Chip(index) => {
-                            if let Some(flag) = shown.get_mut(index) {
-                                *flag = true;
-                            }
+            for (slot, _) in &line {
+                match *slot {
+                    ChipSlot::Chip(index) => {
+                        if let Some(flag) = shown.get_mut(index) {
+                            *flag = true;
                         }
-                        ChipSlot::Overflow => overflow_shown = true,
                     }
+                    ChipSlot::Overflow => overflow_shown = true,
                 }
             }
             for (index, chip) in chips.iter().enumerate() {
@@ -420,37 +414,29 @@ mod imp {
             let visible_count = shown.iter().filter(|flag| **flag).count();
             group.apply_visible(visible_count);
 
-            let row_height = packed_row_height(&lines, &chips, overflow.as_ref());
+            let row_height = packed_row_height(&line, &chips, overflow.as_ref());
             let rtl = widget.direction() == gtk::TextDirection::Rtl;
-            let mut y = 0;
-            for line in &lines {
-                let mut cursor = 0;
-                for (slot, placed_width) in line {
-                    let child = match *slot {
-                        ChipSlot::Chip(index) => chips.get(index),
-                        ChipSlot::Overflow => overflow.as_ref(),
-                    };
-                    let Some(child) = child else {
-                        continue;
-                    };
-                    let (_, child_natural, _, _) =
-                        child.measure(gtk::Orientation::Vertical, *placed_width);
-                    let child_height = child_natural.min(row_height).max(0);
-                    let y_off = (row_height - child_height).max(0) / 2;
-                    let x = if rtl {
-                        width.saturating_sub(cursor).saturating_sub(*placed_width)
-                    } else {
-                        cursor
-                    };
-                    child.size_allocate(
-                        &gtk::Allocation::new(x, y + y_off, (*placed_width).max(0), child_height),
-                        -1,
-                    );
-                    cursor = cursor
-                        .saturating_add(*placed_width)
-                        .saturating_add(CHIP_SPACING);
-                }
-                y = y.saturating_add(row_height).saturating_add(LINE_SPACING);
+            let mut cursor = 0;
+            for (slot, placed_width) in &line {
+                let child = match *slot {
+                    ChipSlot::Chip(index) => chips.get(index),
+                    ChipSlot::Overflow => overflow.as_ref(),
+                };
+                let Some(child) = child else {
+                    continue;
+                };
+                let x = if rtl {
+                    width.saturating_sub(cursor).saturating_sub(*placed_width)
+                } else {
+                    cursor
+                };
+                child.size_allocate(
+                    &gtk::Allocation::new(x, 0, (*placed_width).max(0), row_height.max(0)),
+                    -1,
+                );
+                cursor = cursor
+                    .saturating_add(*placed_width)
+                    .saturating_add(CHIP_SPACING);
             }
         }
     }
@@ -461,24 +447,26 @@ fn tallest_one(widget: &gtk::Widget) -> i32 {
     natural
 }
 
-/// Line height follows the chips. The overflow button only contributes when
-/// it is actually placed, so a single group stays caption-sized.
+/// One row, as tall as the chips. The overflow button is drawn inside that
+/// height, so extra memberships cannot make the card taller.
 fn packed_row_height(
-    lines: &[Vec<(ChipSlot, i32)>],
+    line: &[(ChipSlot, i32)],
     chips: &[gtk::Widget],
     overflow: Option<&gtk::Widget>,
 ) -> i32 {
-    let mut height = tallest(chips);
-    let uses_overflow = lines
+    let chip_height = tallest(chips);
+    if chip_height > 0 {
+        return chip_height;
+    }
+    let uses_overflow = line
         .iter()
-        .flatten()
         .any(|(slot, _)| matches!(slot, ChipSlot::Overflow));
     if uses_overflow {
         if let Some(overflow) = overflow {
-            height = height.max(tallest_one(overflow));
+            return tallest_one(overflow);
         }
     }
-    height
+    0
 }
 
 glib::wrapper! {
@@ -607,7 +595,7 @@ impl GroupChips {
     }
 
     #[cfg(test)]
-    fn popover_names(&self) -> Vec<String> {
+    fn popover_rows(&self) -> Vec<(String, String)> {
         let Some(button) = self.imp().overflow.get() else {
             return Vec::new();
         };
@@ -617,23 +605,33 @@ impl GroupChips {
         let Some(child) = popover.child() else {
             return Vec::new();
         };
-        let mut names = Vec::new();
-        collect_label_text(&child, &mut names);
-        names
+        let mut rows = Vec::new();
+        collect_popover_rows(&child, &mut rows);
+        rows
     }
 }
 
 #[cfg(test)]
-fn collect_label_text(widget: &gtk::Widget, names: &mut Vec<String>) {
-    if let Some(label) = widget.downcast_ref::<gtk::Label>() {
+fn collect_popover_rows(widget: &gtk::Widget, rows: &mut Vec<(String, String)>) {
+    let icon = widget
+        .first_child()
+        .and_then(|child| child.downcast::<gtk::Image>().ok());
+    let label = widget
+        .last_child()
+        .and_then(|child| child.downcast::<gtk::Label>().ok());
+    if let (Some(icon), Some(label)) = (icon, label) {
         let text = label.text();
-        if !text.is_empty() && !text.starts_with('+') {
-            names.push(text.to_string());
+        if !text.is_empty() {
+            rows.push((
+                icon.icon_name().unwrap_or_default().to_string(),
+                text.to_string(),
+            ));
+            return;
         }
     }
     let mut child = widget.first_child();
     while let Some(current) = child {
-        collect_label_text(&current, names);
+        collect_popover_rows(&current, rows);
         child = current.next_sibling();
     }
 }
@@ -643,151 +641,118 @@ mod tests {
     use super::*;
     use adw::prelude::*;
 
-    fn visible_indexes(widths: &[i32], line_width: i32, overflow_width: i32) -> Vec<usize> {
-        slots_of(&pack_chip_lines(
-            widths,
-            line_width,
-            CHIP_SPACING,
-            MAX_CHIP_LINES,
-            overflow_width,
-        ))
-        .into_iter()
-        .filter_map(|slot| match slot {
-            ChipSlot::Chip(index) => Some(index),
-            ChipSlot::Overflow => None,
-        })
-        .collect()
+    fn chip_indexes(line: &[(ChipSlot, i32)]) -> Vec<usize> {
+        line.iter()
+            .filter_map(|(slot, _)| match slot {
+                ChipSlot::Chip(index) => Some(*index),
+                ChipSlot::Overflow => None,
+            })
+            .collect()
+    }
+
+    fn assert_single_prefix(widths: &[i32], line_width: i32, overflow_width: i32) {
+        let line = pack_chip_line(widths, line_width, CHIP_SPACING, overflow_width);
+        let chips = chip_indexes(&line);
+        assert_eq!(chips, (0..chips.len()).collect::<Vec<_>>());
+        let hidden = widths.len() - chips.len();
+        let overflow = line
+            .iter()
+            .any(|(slot, _)| matches!(slot, ChipSlot::Overflow));
+        if hidden == 0 {
+            assert!(!overflow);
+        } else {
+            assert!(overflow);
+            assert_eq!(line.last().map(|(slot, _)| *slot), Some(ChipSlot::Overflow));
+        }
+        let placed: i32 = line
+            .iter()
+            .enumerate()
+            .map(|(index, (_, width))| {
+                if index == 0 {
+                    *width
+                } else {
+                    CHIP_SPACING.saturating_add(*width)
+                }
+            })
+            .fold(0, i32::saturating_add);
+        assert!(placed <= line_width, "placed {placed} exceeds {line_width}");
     }
 
     #[test]
     fn no_widths_place_nothing() {
-        assert!(pack_chip_lines(&[], 240, CHIP_SPACING, MAX_CHIP_LINES, 60).is_empty());
-        assert!(pack_chip_lines(&[40, 40], 0, CHIP_SPACING, MAX_CHIP_LINES, 60).is_empty());
+        assert!(pack_chip_line(&[], 240, CHIP_SPACING, 60).is_empty());
+        assert!(pack_chip_line(&[40, 40], 0, CHIP_SPACING, 60).is_empty());
     }
 
     #[test]
     fn one_chip_stays_visible_without_overflow() {
-        let slots = slots_of(&pack_chip_lines(
-            &[48],
-            80,
-            CHIP_SPACING,
-            MAX_CHIP_LINES,
-            60,
-        ));
-        assert_eq!(slots, vec![ChipSlot::Chip(0)]);
+        let line = pack_chip_line(&[48], 80, CHIP_SPACING, 60);
+        assert_eq!(line, vec![(ChipSlot::Chip(0), 48)]);
     }
 
     #[test]
     fn three_and_four_chips_fit_when_the_line_is_wide_enough() {
-        let three = slots_of(&pack_chip_lines(
-            &[40, 40, 40],
-            200,
-            CHIP_SPACING,
-            MAX_CHIP_LINES,
-            50,
-        ));
-        assert_eq!(
-            three,
-            vec![ChipSlot::Chip(0), ChipSlot::Chip(1), ChipSlot::Chip(2)]
-        );
-        let four = slots_of(&pack_chip_lines(
-            &[40, 40, 40, 40],
-            200,
-            CHIP_SPACING,
-            MAX_CHIP_LINES,
-            50,
-        ));
-        assert_eq!(
-            four,
-            vec![
-                ChipSlot::Chip(0),
-                ChipSlot::Chip(1),
-                ChipSlot::Chip(2),
-                ChipSlot::Chip(3)
-            ]
-        );
+        let three = pack_chip_line(&[40, 40, 40], 200, CHIP_SPACING, 50);
+        assert_eq!(chip_indexes(&three), vec![0, 1, 2]);
+        assert!(!three
+            .iter()
+            .any(|(slot, _)| matches!(slot, ChipSlot::Overflow)));
+        let four = pack_chip_line(&[40, 40, 40, 40], 200, CHIP_SPACING, 50);
+        assert_eq!(chip_indexes(&four), vec![0, 1, 2, 3]);
+        assert!(!four
+            .iter()
+            .any(|(slot, _)| matches!(slot, ChipSlot::Overflow)));
     }
 
     #[test]
-    fn wrapping_shows_more_chips_than_a_single_line() {
-        let widths = [40, 40, 40, 40, 40, 40];
-        let wrapped = visible_indexes(&widths, 100, 36);
-        let single = slots_of(&pack_chip_lines(&widths, 100, CHIP_SPACING, 1, 36));
-        let single_chips = single
+    fn fitting_chips_do_not_reserve_the_overflow_button() {
+        let width = used_width(&[20, 20, 20], CHIP_SPACING);
+        let line = pack_chip_line(&[20, 20, 20], width, CHIP_SPACING, 80);
+        assert_eq!(chip_indexes(&line), vec![0, 1, 2]);
+        assert!(!line
             .iter()
-            .filter(|slot| matches!(slot, ChipSlot::Chip(_)))
-            .count();
-        assert!(wrapped.len() > single_chips);
-        assert!(single.iter().any(|slot| matches!(slot, ChipSlot::Overflow)));
+            .any(|(slot, _)| matches!(slot, ChipSlot::Overflow)));
     }
 
     #[test]
-    fn narrow_width_keeps_the_suffix_for_the_popover() {
+    fn many_chips_report_the_hidden_suffix() {
         let widths = [40, 40, 40, 40, 40, 40];
-        let slots = slots_of(&pack_chip_lines(
-            &widths,
-            100,
-            CHIP_SPACING,
-            MAX_CHIP_LINES,
-            36,
-        ));
-        let chips: Vec<usize> = slots
-            .iter()
-            .filter_map(|slot| match slot {
-                ChipSlot::Chip(index) => Some(*index),
-                ChipSlot::Overflow => None,
-            })
-            .collect();
-        assert_eq!(chips, (0..chips.len()).collect::<Vec<_>>());
-        assert!(chips.len() < widths.len());
-        assert_eq!(slots.last().copied(), Some(ChipSlot::Overflow));
-        assert_eq!(chips.len(), 3);
+        let line = pack_chip_line(&widths, 100, CHIP_SPACING, 36);
+        let chips = chip_indexes(&line);
+        assert_eq!(chips, vec![0]);
+        assert_eq!(line.last().map(|(slot, _)| *slot), Some(ChipSlot::Overflow));
+        assert_eq!(widths.len() - chips.len(), 5);
     }
 
     #[test]
     fn a_wide_line_shows_more_than_a_narrow_one() {
         let widths = [36, 36, 36, 36, 36, 36, 36, 36];
-        let narrow = visible_indexes(&widths, 36, 40);
-        let wide = visible_indexes(&widths, 200, 40);
-        assert!(wide.len() > narrow.len());
-        assert_eq!(narrow, vec![0]);
+        let narrow = chip_indexes(&pack_chip_line(&widths, 36, CHIP_SPACING, 40));
+        let mid = chip_indexes(&pack_chip_line(&widths, 90, CHIP_SPACING, 40));
+        let wide = chip_indexes(&pack_chip_line(&widths, 400, CHIP_SPACING, 40));
+        assert!(narrow.is_empty());
+        assert_eq!(mid, vec![0]);
         assert_eq!(wide, (0..widths.len()).collect::<Vec<_>>());
+        assert!(wide.len() > mid.len());
     }
 
     #[test]
-    fn a_long_chip_shrinks_onto_its_own_line_instead_of_being_dropped() {
-        let lines = pack_chip_lines(&[500, 40], 120, CHIP_SPACING, MAX_CHIP_LINES, 30);
-        assert_eq!(lines.len(), 2);
-        assert_eq!(lines[0], vec![(ChipSlot::Chip(0), 120)]);
-        assert_eq!(lines[1], vec![(ChipSlot::Chip(1), 40)]);
+    fn a_long_chip_shrinks_on_the_same_line() {
+        let alone = pack_chip_line(&[500], 120, CHIP_SPACING, 30);
+        assert_eq!(alone, vec![(ChipSlot::Chip(0), 120)]);
+        let line = pack_chip_line(&[500, 40], 120, CHIP_SPACING, 30);
+        assert_eq!(
+            line,
+            vec![(ChipSlot::Chip(0), 84), (ChipSlot::Overflow, 30)]
+        );
+        assert!(line.iter().all(|(_, width)| *width <= 120));
     }
 
     #[test]
     fn every_group_is_either_visible_or_in_the_overflow_suffix() {
         let widths = [30, 80, 30, 90, 30, 70, 30, 60];
-        for line_width in [40, 80, 120, 200, 360] {
-            let slots = slots_of(&pack_chip_lines(
-                &widths,
-                line_width,
-                CHIP_SPACING,
-                MAX_CHIP_LINES,
-                48,
-            ));
-            let chips: Vec<usize> = slots
-                .iter()
-                .filter_map(|slot| match slot {
-                    ChipSlot::Chip(index) => Some(*index),
-                    ChipSlot::Overflow => None,
-                })
-                .collect();
-            assert_eq!(chips, (0..chips.len()).collect::<Vec<_>>());
-            let overflow = slots.iter().any(|slot| matches!(slot, ChipSlot::Overflow));
-            if chips.len() == widths.len() {
-                assert!(!overflow);
-            } else {
-                assert!(overflow);
-                assert_eq!(slots.last().copied(), Some(ChipSlot::Overflow));
-            }
+        for line_width in [40, 80, 120, 200, 360, 600] {
+            assert_single_prefix(&widths, line_width, 48);
         }
     }
 
@@ -796,6 +761,42 @@ mod tests {
             icon: "lumen-bed-symbolic".into(),
             name: name.into(),
         }
+    }
+
+    fn sample_icon(name: &str, icon: &str) -> GroupMark {
+        GroupMark {
+            icon: icon.into(),
+            name: name.into(),
+        }
+    }
+
+    fn row_height(chips: &GroupChips, width: i32) -> i32 {
+        let (_, height, _, _) = chips.measure(gtk::Orientation::Vertical, width);
+        height
+    }
+
+    fn placed_bounds(widget: &gtk::Widget, target: &GroupChips) -> (i32, i32) {
+        let bounds = widget
+            .compute_bounds(target)
+            .expect("chip bounds after allocation");
+        (bounds.y().round() as i32, bounds.width().round() as i32)
+    }
+
+    fn visible_ys(chips: &GroupChips) -> Vec<i32> {
+        let mut origins: Vec<i32> = chips
+            .imp()
+            .chips
+            .borrow()
+            .iter()
+            .filter(|chip| chip.is_child_visible())
+            .map(|chip| placed_bounds(chip, chips).0)
+            .collect();
+        if chips.overflow_visible() {
+            if let Some(button) = chips.imp().overflow.get() {
+                origins.push(placed_bounds(button.upcast_ref(), chips).0);
+            }
+        }
+        origins
     }
 
     fn with_gtk(body: impl FnOnce() + Send + 'static) {
@@ -840,6 +841,9 @@ mod tests {
     #[test]
     fn widget_shows_one_three_and_four_groups_when_space_allows() {
         with_gtk(|| {
+            let single = GroupChips::new();
+            single.set_marks(&[sample("Room")]);
+            let single_height = row_height(&single, 280);
             for names in [
                 vec!["Room"],
                 vec!["Room", "Bed", "Desk"],
@@ -857,6 +861,8 @@ mod tests {
                 assert_eq!(visible, names);
                 assert!(hidden.is_empty(), "{names:?} hid {hidden:?}");
                 assert!(!chips.overflow_visible());
+                assert_eq!(row_height(&chips, needed.max(1)), single_height);
+                assert!(visible_ys(&chips).iter().all(|origin| *origin == 0));
             }
         });
     }
@@ -867,11 +873,27 @@ mod tests {
             let names = [
                 "Room", "Bed", "Desk", "Kitchen", "Bath", "Sun", "Hall", "Porch",
             ];
-            let marks: Vec<_> = names.iter().copied().map(sample).collect();
+            let icons = [
+                "lumen-bed-symbolic",
+                "lumen-desk-symbolic",
+                "lumen-sofa-symbolic",
+                "lumen-kitchen-symbolic",
+                "lumen-bath-symbolic",
+                "lumen-sun-symbolic",
+                "lumen-home-symbolic",
+                "lumen-lamp-symbolic",
+            ];
+            let marks: Vec<_> = names
+                .iter()
+                .zip(icons)
+                .map(|(name, icon)| sample_icon(name, icon))
+                .collect();
             let chips = GroupChips::new();
             chips.set_marks(&marks);
             let widths = natural_widths(&chips.imp().chips.borrow());
-            let one = widths.iter().copied().max().unwrap_or(80);
+            let reserve = chips.imp().overflow_reserve.get().max(1);
+            let one = widths.first().copied().unwrap_or(80) + CHIP_SPACING + reserve;
+            let narrow_height = row_height(&chips, one);
             chips.layout_to_width(one);
             let (narrow_visible, narrow_hidden) = chips.placement();
             assert!(!narrow_visible.is_empty());
@@ -890,22 +912,38 @@ mod tests {
                 chips.overflow_label_text(),
                 overflow_text(narrow_hidden.len())
             );
-            assert_eq!(chips.popover_names(), narrow_hidden);
+            let hidden_rows: Vec<(String, String)> = names
+                .iter()
+                .zip(icons)
+                .skip(narrow_visible.len())
+                .map(|(name, icon)| ((*icon).to_string(), (*name).to_string()))
+                .collect();
+            assert_eq!(chips.popover_rows(), hidden_rows);
+            assert!(visible_ys(&chips).iter().all(|origin| *origin == 0));
 
             let wide = widths.iter().sum::<i32>() + CHIP_SPACING * (widths.len() as i32) + 32;
+            let wide_height = row_height(&chips, wide);
             chips.layout_to_width(wide);
             let (wide_visible, wide_hidden) = chips.placement();
             assert!(wide_visible.len() > narrow_visible.len());
             assert_eq!(wide_visible.len() + wide_hidden.len(), names.len());
+            assert_eq!(narrow_height, wide_height);
             if wide_hidden.is_empty() {
                 assert!(!chips.overflow_visible());
             } else {
-                assert_eq!(chips.popover_names(), wide_hidden);
+                let rows: Vec<(String, String)> = names
+                    .iter()
+                    .zip(icons)
+                    .skip(wide_visible.len())
+                    .map(|(name, icon)| ((*icon).to_string(), (*name).to_string()))
+                    .collect();
+                assert_eq!(chips.popover_rows(), rows);
                 assert_eq!(
                     chips.overflow_label_text(),
                     overflow_text(wide_hidden.len())
                 );
             }
+            assert!(visible_ys(&chips).iter().all(|origin| *origin == 0));
         });
     }
 
@@ -931,7 +969,20 @@ mod tests {
                     || hidden.contains(&long.to_string())
             );
             if hidden.iter().any(|name| name == long) {
-                assert!(chips.popover_names().iter().any(|name| name == long));
+                assert!(chips.popover_rows().iter().any(|(_, name)| name == long));
+            }
+            let single = GroupChips::new();
+            single.set_marks(&[sample("Room")]);
+            let width = widths.iter().copied().max().unwrap_or(120);
+            assert_eq!(row_height(&chips, width), row_height(&single, width));
+            assert!(visible_ys(&chips).iter().all(|origin| *origin == 0));
+            for chip in chips.imp().chips.borrow().iter() {
+                if !chip.is_child_visible() {
+                    continue;
+                }
+                let (_, natural, _, _) = chip.measure(gtk::Orientation::Horizontal, -1);
+                let (_, placed_width) = placed_bounds(chip, &chips);
+                assert!(placed_width <= natural);
             }
             load_chip_css();
             let (minimum, _, _, _) = chips.measure(gtk::Orientation::Horizontal, -1);
@@ -956,8 +1007,12 @@ mod tests {
                 .map(sample)
                 .collect();
             chips.set_marks(&first);
-            chips.layout_to_width(80);
+            let widths = natural_widths(&chips.imp().chips.borrow());
+            chips.layout_to_width(widths.iter().copied().max().unwrap_or(80));
+            let (visible, hidden) = chips.placement();
             assert!(chips.overflow_visible());
+            assert_eq!(chips.overflow_label_text(), overflow_text(hidden.len()));
+            assert_eq!(visible.len() + hidden.len(), first.len());
             let next = vec![sample("Porch")];
             chips.set_marks(&next);
             let widths = natural_widths(&chips.imp().chips.borrow());

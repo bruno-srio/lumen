@@ -6,7 +6,7 @@
 /* Compact membership chips. The wash follows the theme foreground so light
    and dark stay in contrast without a hardcoded accent. */
 .group-chip {
-  padding: 2px 8px 2px 4px;
+  padding: 2px 10px 2px 6px;
   border-radius: 9999px;
   background-color: alpha(currentColor, 0.1);
 }
@@ -14,7 +14,7 @@
 button.group-overflow {
   min-height: 0;
   min-width: 0;
-  padding: 2px 8px;
+  padding: 2px 10px;
 }
 
 button.group-icon {

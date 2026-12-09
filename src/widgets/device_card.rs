@@ -76,7 +76,7 @@ mod imp {
             let chips = super::GroupChips::new();
             chips.set_hexpand(true);
             chips.set_halign(gtk::Align::Fill);
-            chips.set_valign(gtk::Align::Start);
+            chips.set_valign(gtk::Align::Center);
             self.groups_row.append(&chips);
             let label = self.groups_label.get();
             chips.update_relation(&[gtk::accessible::Relation::LabelledBy(&[label.upcast_ref()])]);
@@ -609,6 +609,48 @@ mod tests {
             assert!(card.imp().power_switch.is_visible());
             assert!(card.imp().card_menu.is_visible());
             assert!(card.imp().name_label.is_visible());
+        });
+    }
+
+    #[test]
+    fn group_count_does_not_change_the_card_height() {
+        with_gtk(|| {
+            ensure_resources();
+            let device = DeviceObject::new("0x1");
+            device.set_has_brightness(true);
+            device.set_has_tint(true);
+            let card = DeviceCard::new(&device, idle_hooks());
+            card.set_groups(&[]);
+            assert!(!card.imp().groups_row.is_visible());
+
+            card.set_groups(&[group("g1", "Room", &["0x1"])]);
+            assert!(card.imp().groups_row.is_visible());
+            let (_, one_card, _, _) = card.measure(gtk::Orientation::Vertical, 320);
+            let (_, one_row, _, _) = card
+                .imp()
+                .groups_row
+                .measure(gtk::Orientation::Vertical, 240);
+
+            let many: Vec<_> = (0..8)
+                .map(|index| {
+                    group(
+                        &format!("g{index}"),
+                        &format!("Room {index} with a longer membership name"),
+                        &["0x1"],
+                    )
+                })
+                .collect();
+            card.set_groups(&many);
+            let (_, many_card, _, _) = card.measure(gtk::Orientation::Vertical, 320);
+            let (_, many_row, _, _) = card
+                .imp()
+                .groups_row
+                .measure(gtk::Orientation::Vertical, 240);
+            assert_eq!(one_card, many_card);
+            assert_eq!(one_row, many_row);
+            assert!(one_card > 0);
+            assert!(card.imp().brightness_row.is_visible());
+            assert!(card.imp().color_button.is_visible());
         });
     }
 }
