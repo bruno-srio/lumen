@@ -357,15 +357,23 @@ mod imp {
             label.set_ellipsize(gtk::pango::EllipsizeMode::End);
             label.add_css_class("caption");
             label.set_halign(gtk::Align::Start);
+            label.set_valign(gtk::Align::Center);
+            let chevron = gtk::Image::from_icon_name("pan-down-symbolic");
+            chevron.set_pixel_size(16);
+            chevron.add_css_class("group-overflow-chevron");
+            chevron.set_accessible_role(gtk::AccessibleRole::Presentation);
+            chevron.set_valign(gtk::Align::Center);
+            let content = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+            content.append(&chevron);
+            content.append(&label);
             let button = gtk::MenuButton::new();
             button.add_css_class("flat");
             button.add_css_class("caption");
             button.add_css_class("group-overflow");
-            button.set_always_show_arrow(true);
-            button.set_property("direction", gtk::ArrowType::Down);
+            button.set_always_show_arrow(false);
             button.set_valign(gtk::Align::Center);
             button.set_halign(gtk::Align::Start);
-            button.set_child(Some(&label));
+            button.set_child(Some(&content));
             button.set_child_visible(false);
             button.set_parent(&*self.obj());
             let chips = self.obj().downgrade();
@@ -1408,11 +1416,8 @@ mod tests {
             assert!(!hidden.is_empty(), "hidden {hidden:?} at {narrow}");
             let button = chips.imp().overflow.get().expect("overflow");
             assert!(button.has_css_class("group-overflow"));
-            assert!(button.property::<bool>("always-show-arrow"));
-            assert_eq!(
-                button.property::<gtk::ArrowType>("direction"),
-                gtk::ArrowType::Down
-            );
+            assert!(!button.property::<bool>("always-show-arrow"));
+            assert!(overflow_has_chevron(&button));
             let popover = button.popover().expect("popover");
             assert_eq!(popover.position(), gtk::PositionType::Bottom);
             let rows = popover_chip_rows(&popover);
@@ -1489,6 +1494,31 @@ mod tests {
             assert!(chips.popover_rows().is_empty());
             window.close();
         });
+    }
+
+    fn overflow_has_chevron(button: &gtk::MenuButton) -> bool {
+        let Some(child) = button.child() else {
+            return false;
+        };
+        widget_has_icon(&child, "pan-down-symbolic")
+    }
+
+    fn widget_has_icon(widget: &gtk::Widget, icon_name: &str) -> bool {
+        if widget
+            .downcast_ref::<gtk::Image>()
+            .and_then(|image| image.icon_name())
+            .is_some_and(|name| name == icon_name)
+        {
+            return true;
+        }
+        let mut child = widget.first_child();
+        while let Some(current) = child {
+            if widget_has_icon(&current, icon_name) {
+                return true;
+            }
+            child = current.next_sibling();
+        }
+        false
     }
 
     fn popover_chip_rows(popover: &gtk::Popover) -> Vec<(String, String, bool)> {
