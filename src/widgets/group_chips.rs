@@ -229,6 +229,39 @@ fn disarm(slot: &RefCell<Option<glib::SourceId>>) {
     }
 }
 
+fn monotonic_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+fn pointer_over_widget(widget: &gtk::Widget) -> bool {
+    let Some(root) = widget.root() else {
+        return false;
+    };
+    let Some(native) = root.native() else {
+        return false;
+    };
+    let Some(surface) = native.surface() else {
+        return false;
+    };
+    let Some(seat) = widget.display().default_seat() else {
+        return false;
+    };
+    let Some(device) = seat.pointer() else {
+        return false;
+    };
+    let Some((x, y, _)) = surface.device_position(&device) else {
+        return false;
+    };
+    let point = gtk::graphene::Point::new(x as f32, y as f32);
+    let Some(local) = root.compute_point(widget, &point) else {
+        return false;
+    };
+    widget.contains(f64::from(local.x()), f64::from(local.y()))
+}
+
 fn natural_widths(widgets: &[gtk::Widget]) -> Vec<i32> {
     widgets
         .iter()
@@ -299,6 +332,10 @@ mod imp {
         pub shown: Cell<Option<usize>>,
         pub hover_open: RefCell<Option<glib::SourceId>>,
         pub hover_close: RefCell<Option<glib::SourceId>>,
+        pub opened_at_ms: Cell<i64>,
+        pub suppress_hover_until_ms: Cell<i64>,
+        pub focus_hooked: Cell<bool>,
+        pub overflow_motion: OnceCell<gtk::EventControllerMotion>,
     }
 
     #[glib::object_subclass]
@@ -345,18 +382,44 @@ mod imp {
                     chips.pointer_left_overflow();
                 }
             });
-            button.add_controller(motion);
+            button.add_controller(motion.clone());
+            let _ = self.overflow_motion.set(motion);
             let click = gtk::GestureClick::new();
             click.set_button(gdk::BUTTON_PRIMARY);
             click.set_propagation_phase(gtk::PropagationPhase::Capture);
             let pressed = chips;
             click.connect_pressed(move |gesture, _, _, _| {
                 if let Some(chips) = pressed.upgrade() {
-                    chips.note_overflow_click();
+                    if chips.close_overflow_on_click() {
+                        gesture.set_state(gtk::EventSequenceState::Claimed);
+                    } else {
+                        gesture.set_state(gtk::EventSequenceState::Denied);
+                    }
                 }
-                gesture.set_state(gtk::EventSequenceState::Denied);
             });
             button.add_controller(click);
+            let row_motion = gtk::EventControllerMotion::new();
+            let row = self.obj().downgrade();
+            row_motion.connect_motion(move |_, x, y| {
+                if let Some(chips) = row.upgrade() {
+                    chips.pointer_moved_on_row(x, y);
+                }
+            });
+            self.obj().add_controller(row_motion);
+            let opened = self.obj().downgrade();
+            button.connect_active_notify(move |button| {
+                if button.is_active() {
+                    if let Some(chips) = opened.upgrade() {
+                        chips.imp().opened_at_ms.set(monotonic_ms());
+                    }
+                }
+            });
+            let mapped = self.obj().downgrade();
+            self.obj().connect_map(move |_| {
+                if let Some(chips) = mapped.upgrade() {
+                    chips.hook_window_focus();
+                }
+            });
             let _ = self.overflow_label.set(label);
             let _ = self.overflow.set(button);
         }
@@ -623,16 +686,71 @@ impl GroupChips {
         if let Some(child) = popover.child() {
             child.add_controller(motion);
         }
+        let shown = self.downgrade();
+        popover.connect_show(move |_| {
+            if let Some(chips) = shown.upgrade() {
+                chips.mark_overflow_opened();
+            }
+        });
+    }
+
+    fn hook_window_focus(&self) {
+        if self.imp().focus_hooked.get() {
+            return;
+        }
+        let Some(root) = self.root() else {
+            return;
+        };
+        let Ok(window) = root.downcast::<gtk::Window>() else {
+            return;
+        };
+        self.imp().focus_hooked.set(true);
+        let chips = self.downgrade();
+        window.connect_notify_local(Some("is-active"), move |window, _| {
+            if window.is_active() {
+                if let Some(chips) = chips.upgrade() {
+                    chips.resume_hover_after_focus();
+                }
+            }
+        });
+        if window.is_active() {
+            self.resume_hover_after_focus();
+        }
+    }
+
+    fn resume_hover_after_focus(&self) {
+        let hovered = self
+            .imp()
+            .overflow_motion
+            .get()
+            .is_some_and(|motion| motion.contains_pointer())
+            || self
+                .imp()
+                .overflow
+                .get()
+                .is_some_and(|button| pointer_over_widget(button.upcast_ref()));
+        if hovered && !self.overflow_popover_is_open() {
+            self.pointer_entered_overflow();
+        }
     }
 
     fn pointer_entered_overflow(&self) {
         self.cancel_hover_close();
+        if self.hover_is_suppressed() || self.overflow_popover_is_open() {
+            return;
+        }
         self.arm_hover_open();
     }
 
+    fn hover_is_suppressed(&self) -> bool {
+        let until = self.imp().suppress_hover_until_ms.get();
+        until > 0 && monotonic_ms() < until
+    }
+
     fn pointer_left_overflow(&self) {
+        let open = self.overflow_popover_is_open();
         self.cancel_hover_open();
-        if self.overflow_popover_is_open() {
+        if open {
             self.arm_hover_close();
         }
     }
@@ -648,6 +766,25 @@ impl GroupChips {
 
     fn note_overflow_click(&self) {
         self.cancel_hover_open();
+    }
+
+    /// Closes an open popover and keeps hover from opening it again while the
+    /// pointer rests on the chip. Returns whether the click was consumed.
+    fn close_overflow_on_click(&self) -> bool {
+        self.note_overflow_click();
+        let Some(button) = self.imp().overflow.get() else {
+            return false;
+        };
+        let open = button.is_active() || self.overflow_popover_is_open();
+        if !open {
+            self.mark_overflow_opened();
+            return false;
+        }
+        self.imp()
+            .suppress_hover_until_ms
+            .set(monotonic_ms().saturating_add(HOVER_OPEN_MS as i64));
+        self.close_overflow_popover();
+        true
     }
 
     fn arm_hover_open(&self) {
@@ -670,6 +807,30 @@ impl GroupChips {
         disarm(&self.imp().hover_open);
     }
 
+    fn pointer_moved_on_row(&self, x: f64, y: f64) {
+        if !self.overflow_popover_is_open() {
+            return;
+        }
+        if self.pointer_in_overflow(x, y) {
+            self.cancel_hover_close();
+        } else {
+            self.arm_hover_close();
+        }
+    }
+
+    fn pointer_in_overflow(&self, x: f64, y: f64) -> bool {
+        let Some(button) = self.imp().overflow.get() else {
+            return false;
+        };
+        let Some(bounds) = button.compute_bounds(self) else {
+            return false;
+        };
+        x >= f64::from(bounds.x())
+            && x <= f64::from(bounds.x() + bounds.width())
+            && y >= f64::from(bounds.y())
+            && y <= f64::from(bounds.y() + bounds.height())
+    }
+
     fn arm_hover_close(&self) {
         self.cancel_hover_close();
         let chips = self.downgrade();
@@ -679,6 +840,21 @@ impl GroupChips {
                 if let Some(chips) = chips.upgrade() {
                     if let Some(source) = chips.imp().hover_close.borrow_mut().take() {
                         std::mem::forget(source);
+                    }
+                    let over_chip = chips
+                        .imp()
+                        .overflow
+                        .get()
+                        .is_some_and(|button| pointer_over_widget(button.upcast_ref()));
+                    let over_popover = chips
+                        .imp()
+                        .overflow
+                        .get()
+                        .and_then(|button| button.popover())
+                        .is_some_and(|popover| pointer_over_widget(popover.upcast_ref()));
+                    if over_chip || over_popover {
+                        chips.arm_hover_close();
+                        return glib::ControlFlow::Break;
                     }
                     chips.close_overflow_popover();
                 }
@@ -707,7 +883,12 @@ impl GroupChips {
         if !button.is_child_visible() || button.popover().is_none() {
             return;
         }
+        self.mark_overflow_opened();
         button.popup();
+    }
+
+    fn mark_overflow_opened(&self) {
+        self.imp().opened_at_ms.set(monotonic_ms());
     }
 
     fn close_overflow_popover(&self) {
@@ -1282,6 +1463,13 @@ mod tests {
             for _ in 0..4 {
                 let _ = glib::MainContext::default().iteration(false);
             }
+            chips.pointer_left_overflow();
+            assert!(
+                chips.imp().hover_close.borrow().is_some(),
+                "leaving the chip should arm a close while the popover is open"
+            );
+            chips.cancel_hover_close();
+            chips.imp().opened_at_ms.set(0);
             chips.pointer_left_overflow();
             assert!(chips.imp().hover_close.borrow().is_some());
             chips.pointer_entered_popover();
