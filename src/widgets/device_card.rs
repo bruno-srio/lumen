@@ -142,19 +142,14 @@ impl DeviceCard {
             chips.set_marks(&[]);
             return;
         }
-        let tooltip = marks
-            .iter()
-            .map(|mark| mark.name.as_str())
-            .collect::<Vec<_>>()
-            .join("\n");
         let description = marks
             .iter()
             .map(|mark| mark.name.as_str())
             .collect::<Vec<_>>()
             .join(", ");
         imp.groups_row.set_visible(true);
-        imp.groups_row.set_tooltip_text(Some(&tooltip));
-        imp.groups_label.set_tooltip_text(Some(&tooltip));
+        imp.groups_row.set_tooltip_text(None);
+        imp.groups_label.set_tooltip_text(None);
         imp.groups_row
             .update_property(&[gtk::accessible::Property::Description(&description)]);
         chips.set_marks(&marks);
@@ -599,10 +594,9 @@ mod tests {
             card.set_groups(&[group("g1", "Room", &["0x1"]), group("g2", "Bed", &["0x1"])]);
             assert!(card.imp().groups_row.is_visible());
             assert_eq!(card.imp().groups_label.text(), "Groups:");
-            assert_eq!(
-                card.imp().groups_label.tooltip_text().as_deref(),
-                Some("Room\nBed")
-            );
+            assert!(card.imp().groups_label.tooltip_text().is_none());
+            assert!(card.imp().groups_row.tooltip_text().is_none());
+            assert_eq!(card.imp().groups_row.margin_top(), 4);
 
             card.set_groups(&[]);
             assert!(!card.imp().groups_row.is_visible());

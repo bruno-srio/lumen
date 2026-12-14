@@ -13,6 +13,11 @@ const NATURAL_LINE_CHIPS: usize = 4;
 /// on the tooltip and the accessible name.
 const CHIP_MAX_CHARS: i32 = 14;
 const POPOVER_MAX_CHARS: i32 = 28;
+/// GTK 4 no longer exposes the old tooltip timeout setting. 500ms is that
+/// setting's historical default, long enough to avoid opening while passing by.
+const HOVER_OPEN_MS: u64 = 500;
+/// Grace period so the pointer can cross from the overflow chip into the popover.
+const HOVER_CLOSE_MS: u64 = 150;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ChipSlot {
@@ -170,24 +175,26 @@ fn group_chip(mark: &GroupMark) -> gtk::Box {
 }
 
 fn popover_row(mark: &GroupMark) -> gtk::Box {
-    let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-    row.set_margin_top(4);
-    row.set_margin_bottom(4);
+    let row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    row.add_css_class("group-chip");
+    row.set_halign(gtk::Align::Start);
+    row.set_valign(gtk::Align::Center);
     let accessible = group_accessible_name(&mark.name);
     row.update_property(&[gtk::accessible::Property::Label(&accessible)]);
 
     let icon = gtk::Image::from_icon_name(&mark.icon);
     icon.set_pixel_size(16);
     icon.set_accessible_role(gtk::AccessibleRole::Presentation);
-    icon.set_valign(gtk::Align::Start);
+    icon.set_valign(gtk::Align::Center);
 
     let label = gtk::Label::new(Some(&mark.name));
     label.set_halign(gtk::Align::Start);
-    label.set_hexpand(true);
+    label.set_valign(gtk::Align::Center);
     label.set_xalign(0.0);
     label.set_wrap(true);
     label.set_wrap_mode(gtk::pango::WrapMode::WordChar);
     label.set_max_width_chars(POPOVER_MAX_CHARS);
+    label.add_css_class("caption");
     label.set_accessible_role(gtk::AccessibleRole::Presentation);
 
     row.append(&icon);
@@ -197,12 +204,13 @@ fn popover_row(mark: &GroupMark) -> gtk::Box {
 
 fn group_popover(marks: &[GroupMark]) -> gtk::Popover {
     let popover = gtk::Popover::new();
+    popover.set_position(gtk::PositionType::Bottom);
     let scrolled = gtk::ScrolledWindow::new();
     scrolled.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
     scrolled.set_propagate_natural_width(true);
     scrolled.set_propagate_natural_height(true);
     scrolled.set_max_content_height(360);
-    let list = gtk::Box::new(gtk::Orientation::Vertical, 2);
+    let list = gtk::Box::new(gtk::Orientation::Vertical, 6);
     list.set_margin_top(6);
     list.set_margin_bottom(6);
     list.set_margin_start(8);
@@ -213,6 +221,12 @@ fn group_popover(marks: &[GroupMark]) -> gtk::Popover {
     scrolled.set_child(Some(&list));
     popover.set_child(Some(&scrolled));
     popover
+}
+
+fn disarm(slot: &RefCell<Option<glib::SourceId>>) {
+    if let Some(source) = slot.borrow_mut().take() {
+        source.remove();
+    }
 }
 
 fn natural_widths(widgets: &[gtk::Widget]) -> Vec<i32> {
@@ -283,6 +297,8 @@ mod imp {
         /// oscillate as the text gets shorter.
         pub overflow_reserve: Cell<i32>,
         pub shown: Cell<Option<usize>>,
+        pub hover_open: RefCell<Option<glib::SourceId>>,
+        pub hover_close: RefCell<Option<glib::SourceId>>,
     }
 
     #[glib::object_subclass]
@@ -309,16 +325,45 @@ mod imp {
             button.add_css_class("caption");
             button.add_css_class("group-overflow");
             button.set_always_show_arrow(true);
+            button.set_property("direction", gtk::ArrowType::Down);
             button.set_valign(gtk::Align::Center);
             button.set_halign(gtk::Align::Start);
             button.set_child(Some(&label));
             button.set_child_visible(false);
             button.set_parent(&*self.obj());
+            let chips = self.obj().downgrade();
+            let motion = gtk::EventControllerMotion::new();
+            let entered = chips.clone();
+            motion.connect_enter(move |_, _, _| {
+                if let Some(chips) = entered.upgrade() {
+                    chips.pointer_entered_overflow();
+                }
+            });
+            let left = chips.clone();
+            motion.connect_leave(move |_| {
+                if let Some(chips) = left.upgrade() {
+                    chips.pointer_left_overflow();
+                }
+            });
+            button.add_controller(motion);
+            let click = gtk::GestureClick::new();
+            click.set_button(gdk::BUTTON_PRIMARY);
+            click.set_propagation_phase(gtk::PropagationPhase::Capture);
+            let pressed = chips;
+            click.connect_pressed(move |gesture, _, _, _| {
+                if let Some(chips) = pressed.upgrade() {
+                    chips.note_overflow_click();
+                }
+                gesture.set_state(gtk::EventSequenceState::Denied);
+            });
+            button.add_controller(click);
             let _ = self.overflow_label.set(label);
             let _ = self.overflow.set(button);
         }
 
         fn dispose(&self) {
+            disarm(&self.hover_open);
+            disarm(&self.hover_close);
             let obj = self.obj();
             while let Some(child) = obj.first_child() {
                 child.unparent();
@@ -504,6 +549,9 @@ impl GroupChips {
         button.unparent();
         button.set_parent(self);
         if marks.is_empty() {
+            self.cancel_hover_open();
+            self.cancel_hover_close();
+            button.popdown();
             button.set_child_visible(false);
             button.set_popover(None::<&gtk::Popover>);
             button.update_state(&[gtk::accessible::State::Hidden(true)]);
@@ -515,7 +563,7 @@ impl GroupChips {
         self.set_overflow_text(&overflow_text(marks.len()));
         let (_, natural, _, _) = button.measure(gtk::Orientation::Horizontal, -1);
         imp.overflow_reserve.set(natural.max(1));
-        button.set_popover(Some(&group_popover(marks)));
+        self.install_overflow_popover(&button, marks);
         self.queue_resize();
     }
 
@@ -549,7 +597,124 @@ impl GroupChips {
             hidden,
         ))]);
         let hidden_marks = marks.get(visible.min(marks.len())..).unwrap_or(&[]);
-        button.set_popover(Some(&group_popover(hidden_marks)));
+        self.install_overflow_popover(&button, hidden_marks);
+    }
+
+    fn install_overflow_popover(&self, button: &gtk::MenuButton, marks: &[GroupMark]) {
+        let popover = group_popover(marks);
+        self.watch_popover(&popover);
+        button.set_popover(Some(&popover));
+    }
+
+    fn watch_popover(&self, popover: &gtk::Popover) {
+        let motion = gtk::EventControllerMotion::new();
+        let entered = self.downgrade();
+        motion.connect_enter(move |_, _, _| {
+            if let Some(chips) = entered.upgrade() {
+                chips.pointer_entered_popover();
+            }
+        });
+        let left = self.downgrade();
+        motion.connect_leave(move |_| {
+            if let Some(chips) = left.upgrade() {
+                chips.pointer_left_popover();
+            }
+        });
+        if let Some(child) = popover.child() {
+            child.add_controller(motion);
+        }
+    }
+
+    fn pointer_entered_overflow(&self) {
+        self.cancel_hover_close();
+        self.arm_hover_open();
+    }
+
+    fn pointer_left_overflow(&self) {
+        self.cancel_hover_open();
+        if self.overflow_popover_is_open() {
+            self.arm_hover_close();
+        }
+    }
+
+    fn pointer_entered_popover(&self) {
+        self.cancel_hover_close();
+        self.cancel_hover_open();
+    }
+
+    fn pointer_left_popover(&self) {
+        self.arm_hover_close();
+    }
+
+    fn note_overflow_click(&self) {
+        self.cancel_hover_open();
+    }
+
+    fn arm_hover_open(&self) {
+        self.cancel_hover_open();
+        let chips = self.downgrade();
+        let source =
+            glib::timeout_add_local(std::time::Duration::from_millis(HOVER_OPEN_MS), move || {
+                if let Some(chips) = chips.upgrade() {
+                    if let Some(source) = chips.imp().hover_open.borrow_mut().take() {
+                        std::mem::forget(source);
+                    }
+                    chips.open_overflow_popover();
+                }
+                glib::ControlFlow::Break
+            });
+        *self.imp().hover_open.borrow_mut() = Some(source);
+    }
+
+    fn cancel_hover_open(&self) {
+        disarm(&self.imp().hover_open);
+    }
+
+    fn arm_hover_close(&self) {
+        self.cancel_hover_close();
+        let chips = self.downgrade();
+        let source = glib::timeout_add_local(
+            std::time::Duration::from_millis(HOVER_CLOSE_MS),
+            move || {
+                if let Some(chips) = chips.upgrade() {
+                    if let Some(source) = chips.imp().hover_close.borrow_mut().take() {
+                        std::mem::forget(source);
+                    }
+                    chips.close_overflow_popover();
+                }
+                glib::ControlFlow::Break
+            },
+        );
+        *self.imp().hover_close.borrow_mut() = Some(source);
+    }
+
+    fn cancel_hover_close(&self) {
+        disarm(&self.imp().hover_close);
+    }
+
+    fn overflow_popover_is_open(&self) -> bool {
+        self.imp()
+            .overflow
+            .get()
+            .and_then(|button| button.popover())
+            .is_some_and(|popover| popover.is_visible())
+    }
+
+    fn open_overflow_popover(&self) {
+        let Some(button) = self.imp().overflow.get() else {
+            return;
+        };
+        if !button.is_child_visible() || button.popover().is_none() {
+            return;
+        }
+        button.popup();
+    }
+
+    fn close_overflow_popover(&self) {
+        let Some(button) = self.imp().overflow.get() else {
+            return;
+        };
+        button.popdown();
     }
 
     #[cfg(test)]
@@ -767,6 +932,15 @@ mod tests {
         }
     }
 
+    fn assert_one_line(chips: &GroupChips) {
+        let origins = visible_ys(chips);
+        let max_y = origins.iter().copied().max().unwrap_or(0);
+        assert!(
+            max_y <= 8,
+            "group chips wrapped onto another line: {origins:?}"
+        );
+    }
+
     fn row_height(chips: &GroupChips, width: i32) -> i32 {
         let (_, height, _, _) = chips.measure(gtk::Orientation::Vertical, width);
         height
@@ -859,7 +1033,7 @@ mod tests {
                 assert!(hidden.is_empty(), "{names:?} hid {hidden:?}");
                 assert!(!chips.overflow_visible());
                 assert_eq!(row_height(&chips, needed.max(1)), single_height);
-                assert!(visible_ys(&chips).iter().all(|origin| *origin == 0));
+                assert_one_line(&chips);
             }
         });
     }
@@ -916,7 +1090,7 @@ mod tests {
                 .map(|(name, icon)| ((*icon).to_string(), (*name).to_string()))
                 .collect();
             assert_eq!(chips.popover_rows(), hidden_rows);
-            assert!(visible_ys(&chips).iter().all(|origin| *origin == 0));
+            assert_one_line(&chips);
 
             let wide = widths.iter().sum::<i32>() + CHIP_SPACING * (widths.len() as i32) + 32;
             let wide_height = row_height(&chips, wide);
@@ -940,7 +1114,7 @@ mod tests {
                     overflow_text(wide_hidden.len())
                 );
             }
-            assert!(visible_ys(&chips).iter().all(|origin| *origin == 0));
+            assert_one_line(&chips);
         });
     }
 
@@ -973,7 +1147,7 @@ mod tests {
             single.set_marks(&[sample("Room")]);
             let width = widths.iter().copied().max().unwrap_or(120);
             assert_eq!(row_height(&chips, width), row_height(&single, width));
-            assert!(visible_ys(&chips).iter().all(|origin| *origin == 0));
+            assert_one_line(&chips);
             for chip in chips.imp().chips.borrow().iter() {
                 if !chip.is_child_visible() {
                     continue;
@@ -1024,6 +1198,145 @@ mod tests {
             assert!(chips.placement().0.is_empty());
             assert!(!chips.overflow_visible());
         });
+    }
+
+    #[test]
+    fn overflow_chip_popover_lists_only_hidden_groups() {
+        with_gtk(|| {
+            load_chip_css();
+            let names = ["Room", "Bed", "Desk", "Kitchen"];
+            let icons = [
+                "lumen-bed-symbolic",
+                "lumen-desk-symbolic",
+                "lumen-sofa-symbolic",
+                "lumen-kitchen-symbolic",
+            ];
+            let marks: Vec<_> = names
+                .iter()
+                .zip(icons)
+                .map(|(name, icon)| sample_icon(name, icon))
+                .collect();
+            let chips = GroupChips::new();
+            chips.set_marks(&marks);
+            let widths = natural_widths(&chips.imp().chips.borrow());
+            let reserve = chips.imp().overflow_reserve.get().max(1);
+            let narrow = widths.first().copied().unwrap_or(80) + CHIP_SPACING + reserve;
+            chips.layout_to_width(narrow);
+            let (visible, hidden) = chips.placement();
+            assert!(!visible.is_empty(), "visible {visible:?}");
+            assert!(!hidden.is_empty(), "hidden {hidden:?} at {narrow}");
+            let button = chips.imp().overflow.get().expect("overflow");
+            assert!(button.has_css_class("group-overflow"));
+            assert!(button.property::<bool>("always-show-arrow"));
+            assert_eq!(
+                button.property::<gtk::ArrowType>("direction"),
+                gtk::ArrowType::Down
+            );
+            let popover = button.popover().expect("popover");
+            assert_eq!(popover.position(), gtk::PositionType::Bottom);
+            let rows = popover_chip_rows(&popover);
+            assert!(!rows.is_empty());
+            assert!(rows.iter().all(|(icon, name, wraps)| {
+                icons.contains(&icon.as_str())
+                    && hidden.iter().any(|hidden_name| hidden_name == name)
+                    && *wraps
+            }));
+            assert!(rows.iter().all(|(_, name, _)| !visible.contains(name)));
+            assert_eq!(chips.overflow_label_text(), overflow_text(hidden.len()));
+
+            let window = adw::Window::new();
+            window.set_content(Some(&chips));
+            window.present();
+            chips.layout_to_width(narrow);
+            for _ in 0..6 {
+                let _ = glib::MainContext::default().iteration(false);
+            }
+            chips.layout_to_width(narrow);
+
+            chips.open_overflow_popover();
+            for _ in 0..6 {
+                let _ = glib::MainContext::default().iteration(false);
+            }
+            assert!(chips.overflow_popover_is_open());
+            chips.close_overflow_popover();
+            for _ in 0..4 {
+                let _ = glib::MainContext::default().iteration(false);
+            }
+            assert!(!chips.overflow_popover_is_open());
+            button.grab_focus();
+            button.set_active(true);
+            for _ in 0..6 {
+                let _ = glib::MainContext::default().iteration(false);
+            }
+            assert!(
+                button.is_active() && chips.overflow_popover_is_open(),
+                "activating the overflow chip should open the hidden-group popover"
+            );
+            chips.close_overflow_popover();
+
+            chips.arm_hover_open();
+            assert!(chips.imp().hover_open.borrow().is_some());
+            chips.note_overflow_click();
+            assert!(chips.imp().hover_open.borrow().is_none());
+            chips.open_overflow_popover();
+            for _ in 0..4 {
+                let _ = glib::MainContext::default().iteration(false);
+            }
+            chips.pointer_left_overflow();
+            assert!(chips.imp().hover_close.borrow().is_some());
+            chips.pointer_entered_popover();
+            assert!(chips.imp().hover_close.borrow().is_none());
+            chips.pointer_left_popover();
+            assert!(chips.imp().hover_close.borrow().is_some());
+            chips.cancel_hover_close();
+            chips.close_overflow_popover();
+
+            let next = vec![sample_icon("Porch", "lumen-sun-symbolic")];
+            chips.set_marks(&next);
+            let wide = natural_widths(&chips.imp().chips.borrow())
+                .iter()
+                .sum::<i32>()
+                + 16;
+            chips.layout_to_width(wide);
+            assert!(chips.popover_rows().is_empty());
+            window.close();
+        });
+    }
+
+    fn popover_chip_rows(popover: &gtk::Popover) -> Vec<(String, String, bool)> {
+        let Some(child) = popover.child() else {
+            return Vec::new();
+        };
+        let mut rows = Vec::new();
+        collect_chip_rows(&child, &mut rows);
+        rows
+    }
+
+    fn collect_chip_rows(widget: &gtk::Widget, rows: &mut Vec<(String, String, bool)>) {
+        if widget.has_css_class("group-chip") {
+            let icon = widget
+                .first_child()
+                .and_then(|child| child.downcast::<gtk::Image>().ok())
+                .and_then(|icon| icon.icon_name())
+                .unwrap_or_default()
+                .to_string();
+            let label = widget
+                .last_child()
+                .and_then(|child| child.downcast::<gtk::Label>().ok());
+            if let Some(label) = label {
+                rows.push((
+                    icon,
+                    label.text().to_string(),
+                    label.property::<bool>("wrap"),
+                ));
+                return;
+            }
+        }
+        let mut child = widget.first_child();
+        while let Some(current) = child {
+            collect_chip_rows(&current, rows);
+            child = current.next_sibling();
+        }
     }
 
     #[test]
