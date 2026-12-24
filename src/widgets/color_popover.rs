@@ -5,7 +5,7 @@ use gtk::prelude::*;
 use gtk::subclass::prelude::*;
 use std::cell::{Cell, RefCell};
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TintChoice {
     Hsv { hue: u16, sat: u8 },
     Temperature(u32),
@@ -68,6 +68,7 @@ mod imp {
             obj.connect_custom();
             obj.connect_temperature();
             obj.wire_save();
+            obj.wire_keyboard();
         }
     }
     impl WidgetImpl for ColorPopover {}
@@ -177,6 +178,24 @@ impl ColorPopover {
             button.add_controller(keys);
             flow.append(&button);
         }
+    }
+
+    fn wire_keyboard(&self) {
+        for flow in [&self.imp().swatches, &self.imp().saved_swatches] {
+            flow.connect_child_activated(|_, child| {
+                activate_swatch_child(child);
+            });
+        }
+        let popover = self.downgrade();
+        let keys = gtk::EventControllerKey::new();
+        keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+        keys.connect_key_pressed(move |_, key, _, _| {
+            let Some(popover) = popover.upgrade() else {
+                return glib::Propagation::Proceed;
+            };
+            handle_color_popover_key(&popover, key)
+        });
+        self.add_controller(keys);
     }
 
     pub fn set_temperature(&self, kelvin: u32) {
@@ -346,6 +365,75 @@ impl ColorPopover {
     }
 }
 
+fn swatch_child_button(child: &gtk::FlowBoxChild) -> Option<gtk::Button> {
+    child.child()?.downcast::<gtk::Button>().ok()
+}
+
+fn activate_swatch_child(child: &gtk::FlowBoxChild) {
+    if let Some(button) = swatch_child_button(child) {
+        button.emit_clicked();
+    }
+}
+
+fn widget_is_focused(widget: &impl IsA<gtk::Widget>) -> bool {
+    let widget = widget.as_ref();
+    widget.has_focus()
+        || widget.is_focus()
+        || widget.state_flags().contains(gtk::StateFlags::FOCUSED)
+}
+
+fn focused_flow_child(flow: &gtk::FlowBox) -> Option<(usize, gtk::FlowBoxChild)> {
+    let mut index = 0;
+    let mut child = flow.first_child();
+    while let Some(widget) = child {
+        let next = widget.next_sibling();
+        if let Ok(flow_child) = widget.downcast::<gtk::FlowBoxChild>() {
+            let button_focused = swatch_child_button(&flow_child)
+                .map(|button| widget_is_focused(&button))
+                .unwrap_or(false);
+            if widget_is_focused(&flow_child) || button_focused {
+                return Some((index, flow_child));
+            }
+            index += 1;
+        }
+        child = next;
+    }
+    None
+}
+
+fn activate_focused_swatch(flow: &gtk::FlowBox) -> bool {
+    let Some((_, child)) = focused_flow_child(flow) else {
+        return false;
+    };
+    activate_swatch_child(&child);
+    true
+}
+
+fn remove_focused_saved(popover: &ColorPopover) -> bool {
+    let Some((index, _)) = focused_flow_child(&popover.imp().saved_swatches) else {
+        return false;
+    };
+    if let Some(callback) = popover.imp().remove_callback.borrow().as_ref() {
+        callback(index);
+    }
+    true
+}
+
+fn handle_color_popover_key(popover: &ColorPopover, key: gdk::Key) -> glib::Propagation {
+    if matches!(
+        key,
+        gdk::Key::Return | gdk::Key::KP_Enter | gdk::Key::ISO_Enter | gdk::Key::space
+    ) && (activate_focused_swatch(&popover.imp().saved_swatches)
+        || activate_focused_swatch(&popover.imp().swatches))
+    {
+        return glib::Propagation::Stop;
+    }
+    if matches!(key, gdk::Key::Delete | gdk::Key::BackSpace) && remove_focused_saved(popover) {
+        return glib::Propagation::Stop;
+    }
+    glib::Propagation::Proceed
+}
+
 fn choice_rgb(choice: TintChoice) -> (u8, u8, u8) {
     match choice {
         TintChoice::Hsv { hue, sat } => {
@@ -362,5 +450,150 @@ fn choice_rgb(choice: TintChoice) -> (u8, u8, u8) {
 impl Default for ColorPopover {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::gtk_tests::{ensure_resources, with_gtk};
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    fn flow_child(flow: &gtk::FlowBox, index: i32) -> gtk::FlowBoxChild {
+        flow.child_at_index(index).expect("swatch child")
+    }
+
+    fn present_popover(popover: &ColorPopover) -> gtk::Window {
+        let window = gtk::Window::new();
+        let button = gtk::MenuButton::new();
+        window.set_child(Some(&button));
+        button.set_popover(Some(popover));
+        window.present();
+        popover.popup();
+        for _ in 0..8 {
+            let _ = glib::MainContext::default().iteration(false);
+        }
+        window
+    }
+
+    fn focus_child(child: &gtk::FlowBoxChild) {
+        for _ in 0..16 {
+            let _ = child.child_focus(gtk::DirectionType::TabForward);
+            let _ = glib::MainContext::default().iteration(false);
+            if widget_is_focused(child)
+                || swatch_child_button(child)
+                    .map(|button| widget_is_focused(&button))
+                    .unwrap_or(false)
+            {
+                return;
+            }
+        }
+        panic!("swatch child did not take keyboard focus");
+    }
+
+    fn chosen_hsv(choice: Option<TintChoice>) -> (u16, u8) {
+        match choice {
+            Some(TintChoice::Hsv { hue, sat }) => (hue, sat),
+            other => panic!("expected HSV choice, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn activating_a_preset_swatch_applies_that_colour() {
+        with_gtk(|| {
+            ensure_resources();
+            let popover = ColorPopover::new();
+            popover.set_capabilities(true, false, 1700.0, 6500.0);
+            let chosen = Rc::new(RefCell::new(None));
+            let chosen_for_cb = chosen.clone();
+            popover.connect_selected(move |choice| {
+                *chosen_for_cb.borrow_mut() = Some(choice);
+            });
+            flow_child(&popover.imp().swatches, 0).activate();
+            assert_eq!(chosen_hsv(*chosen.borrow()), (0, 100));
+            flow_child(&popover.imp().swatches, 5).activate();
+            assert_eq!(chosen_hsv(*chosen.borrow()), (230, 100));
+        });
+    }
+
+    #[test]
+    fn activating_a_saved_swatch_applies_that_colour() {
+        with_gtk(|| {
+            ensure_resources();
+            let popover = ColorPopover::new();
+            popover.set_capabilities(true, true, 1700.0, 6500.0);
+            popover.set_saved(vec![
+                ("Warm".into(), TintChoice::Hsv { hue: 30, sat: 100 }),
+                ("Night".into(), TintChoice::Temperature(2700)),
+            ]);
+            let chosen = Rc::new(RefCell::new(None));
+            let chosen_for_cb = chosen.clone();
+            popover.connect_selected(move |choice| {
+                *chosen_for_cb.borrow_mut() = Some(choice);
+            });
+            flow_child(&popover.imp().saved_swatches, 0).activate();
+            assert_eq!(chosen_hsv(*chosen.borrow()), (30, 100));
+            flow_child(&popover.imp().saved_swatches, 1).activate();
+            assert_eq!(*chosen.borrow(), Some(TintChoice::Temperature(2700)));
+        });
+    }
+
+    #[test]
+    fn delete_or_backspace_removes_the_focused_saved_swatch() {
+        with_gtk(|| {
+            ensure_resources();
+            let popover = ColorPopover::new();
+            popover.set_capabilities(true, false, 1700.0, 6500.0);
+            popover.set_saved(vec![
+                ("Warm".into(), TintChoice::Hsv { hue: 30, sat: 100 }),
+                ("Cool".into(), TintChoice::Hsv { hue: 230, sat: 100 }),
+            ]);
+            let removed = Rc::new(RefCell::new(Vec::new()));
+            let removed_for_cb = removed.clone();
+            popover.connect_remove_saved(move |index| {
+                removed_for_cb.borrow_mut().push(index);
+            });
+            let window = present_popover(&popover);
+            let second = flow_child(&popover.imp().saved_swatches, 1);
+            focus_child(&second);
+            assert_eq!(
+                handle_color_popover_key(&popover, gdk::Key::Delete),
+                glib::Propagation::Stop
+            );
+            assert_eq!(*removed.borrow(), vec![1]);
+            removed.borrow_mut().clear();
+            focus_child(&flow_child(&popover.imp().saved_swatches, 0));
+            assert_eq!(
+                handle_color_popover_key(&popover, gdk::Key::BackSpace),
+                glib::Propagation::Stop
+            );
+            assert_eq!(*removed.borrow(), vec![0]);
+            popover.popdown();
+            window.close();
+        });
+    }
+
+    #[test]
+    fn enter_on_a_focused_preset_swatch_applies_that_colour() {
+        with_gtk(|| {
+            ensure_resources();
+            let popover = ColorPopover::new();
+            popover.set_capabilities(true, false, 1700.0, 6500.0);
+            let chosen = Rc::new(RefCell::new(None));
+            let chosen_for_cb = chosen.clone();
+            popover.connect_selected(move |choice| {
+                *chosen_for_cb.borrow_mut() = Some(choice);
+            });
+            let window = present_popover(&popover);
+            focus_child(&flow_child(&popover.imp().swatches, 3));
+            assert_eq!(
+                handle_color_popover_key(&popover, gdk::Key::Return),
+                glib::Propagation::Stop
+            );
+            assert_eq!(chosen_hsv(*chosen.borrow()), (130, 100));
+            popover.popdown();
+            window.close();
+        });
     }
 }
