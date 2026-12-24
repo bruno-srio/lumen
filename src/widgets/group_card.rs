@@ -289,5 +289,228 @@ fn icon_popover(on_choose: Box<dyn Fn(String)>, current: &str) -> gtk::Popover {
         flow.insert(&button, -1);
     }
     popover.set_child(Some(&flow));
+    let flow_for_show = flow.clone();
+    let current_for_show = current.to_string();
+    popover.connect_show(move |_| {
+        focus_current_icon(&flow_for_show, &current_for_show);
+        // A stationary pointer can sit over the sun icon when the popover opens
+        // upward, which paints that icon as hovered even during keyboard use.
+        flow_for_show.set_can_target(false);
+    });
+    let flow_for_keys = flow.clone();
+    let keys = gtk::EventControllerKey::new();
+    keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+    keys.connect_key_pressed(move |_, key, _, _| {
+        if matches!(
+            key,
+            gtk::gdk::Key::Return
+                | gtk::gdk::Key::KP_Enter
+                | gtk::gdk::Key::ISO_Enter
+                | gtk::gdk::Key::space
+        ) && activate_focused_icon(&flow_for_keys)
+        {
+            return glib::Propagation::Stop;
+        }
+        glib::Propagation::Proceed
+    });
+    popover.add_controller(keys);
+    let flow_for_motion = flow.clone();
+    let motion = gtk::EventControllerMotion::new();
+    motion.connect_motion(move |_, _, _| {
+        flow_for_motion.set_can_target(true);
+    });
+    popover.add_controller(motion);
+    flow.connect_child_activated(move |_, child| {
+        activate_icon_child(child);
+    });
     popover
+}
+
+fn icon_child_button(child: &gtk::FlowBoxChild) -> Option<gtk::ToggleButton> {
+    child.child()?.downcast::<gtk::ToggleButton>().ok()
+}
+
+fn activate_icon_child(child: &gtk::FlowBoxChild) {
+    if let Some(button) = icon_child_button(child) {
+        button.set_active(true);
+    }
+}
+
+fn activate_focused_icon(flow: &gtk::FlowBox) -> bool {
+    let mut child = flow.first_child();
+    while let Some(widget) = child {
+        let next = widget.next_sibling();
+        if let Ok(flow_child) = widget.downcast::<gtk::FlowBoxChild>() {
+            let button_focused = icon_child_button(&flow_child)
+                .map(|button| button.has_focus())
+                .unwrap_or(false);
+            if flow_child.has_focus() || button_focused {
+                activate_icon_child(&flow_child);
+                return true;
+            }
+        }
+        child = next;
+    }
+    false
+}
+
+fn focus_current_icon(flow: &gtk::FlowBox, current: &str) {
+    let mut child = flow.first_child();
+    while let Some(widget) = child {
+        let next = widget.next_sibling();
+        if let Ok(flow_child) = widget.downcast::<gtk::FlowBoxChild>() {
+            if icon_child_button(&flow_child)
+                .and_then(|button| button.icon_name())
+                .as_deref()
+                == Some(current)
+            {
+                // Use child_focus so the FlowBox cursor stays aligned with the
+                // focused icon. grab_focus() leaves the cursor on the first child.
+                let _ = flow_child.child_focus(gtk::DirectionType::TabForward);
+                return;
+            }
+        }
+        child = next;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::gtk_tests::{ensure_resources, with_gtk};
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    fn popover_flow(popover: &gtk::Popover) -> gtk::FlowBox {
+        popover
+            .child()
+            .and_downcast::<gtk::FlowBox>()
+            .expect("icon flow")
+    }
+
+    fn icon_child(flow: &gtk::FlowBox, icon: &str) -> gtk::FlowBoxChild {
+        let mut child = flow.first_child();
+        while let Some(widget) = child {
+            let next = widget.next_sibling();
+            if let Ok(flow_child) = widget.downcast::<gtk::FlowBoxChild>() {
+                if icon_child_button(&flow_child)
+                    .and_then(|button| button.icon_name())
+                    .as_deref()
+                    == Some(icon)
+                {
+                    return flow_child;
+                }
+            }
+            child = next;
+        }
+        panic!("missing icon {icon}");
+    }
+
+    fn active_icons(flow: &gtk::FlowBox) -> Vec<String> {
+        let mut icons = Vec::new();
+        let mut child = flow.first_child();
+        while let Some(widget) = child {
+            let next = widget.next_sibling();
+            if let Ok(flow_child) = widget.downcast::<gtk::FlowBoxChild>() {
+                if let Some(button) = icon_child_button(&flow_child) {
+                    if button.is_active() {
+                        icons.push(button.icon_name().unwrap_or_default().to_string());
+                    }
+                }
+            }
+            child = next;
+        }
+        icons
+    }
+
+    #[test]
+    fn icon_popover_marks_the_groups_current_icon() {
+        with_gtk(|| {
+            ensure_resources();
+            let popover = icon_popover(Box::new(|_| {}), "lumen-bed-symbolic");
+            let flow = popover_flow(&popover);
+            assert_eq!(active_icons(&flow), vec!["lumen-bed-symbolic".to_string()]);
+            assert!(!icon_child_button(&icon_child(&flow, "lumen-sun-symbolic"))
+                .expect("sun")
+                .is_active());
+        });
+    }
+
+    #[test]
+    fn activating_an_icon_child_chooses_that_icon() {
+        with_gtk(|| {
+            ensure_resources();
+            let chosen = Rc::new(RefCell::new(None::<String>));
+            let chosen_for_cb = chosen.clone();
+            let popover = icon_popover(
+                Box::new(move |icon| {
+                    *chosen_for_cb.borrow_mut() = Some(icon);
+                }),
+                "lumen-bed-symbolic",
+            );
+            let flow = popover_flow(&popover);
+            let kitchen = icon_child(&flow, "lumen-kitchen-symbolic");
+            kitchen.activate();
+            assert_eq!(chosen.borrow().as_deref(), Some("lumen-kitchen-symbolic"));
+            assert_eq!(
+                active_icons(&flow),
+                vec!["lumen-kitchen-symbolic".to_string()]
+            );
+        });
+    }
+
+    #[test]
+    fn opening_the_icon_popover_focuses_the_current_icon() {
+        with_gtk(|| {
+            ensure_resources();
+            let window = gtk::Window::new();
+            let button = gtk::MenuButton::new();
+            window.set_child(Some(&button));
+            let popover = icon_popover(Box::new(|_| {}), "lumen-bath-symbolic");
+            button.set_popover(Some(&popover));
+            window.present();
+            popover.popup();
+            let flow = popover_flow(&popover);
+            assert!(!flow.can_target());
+            let bath = icon_child(&flow, "lumen-bath-symbolic");
+            assert!(child_is_focused(&bath));
+            assert!(!child_is_focused(&icon_child(&flow, "lumen-lamp-symbolic")));
+            let _: bool = flow.emit_by_name(
+                "move-cursor",
+                &[&gtk::MovementStep::VisualPositions, &1i32, &false, &false],
+            );
+            assert_eq!(
+                focused_icon_name(&flow).as_deref(),
+                Some("lumen-sun-symbolic")
+            );
+            popover.popdown();
+            window.close();
+        });
+    }
+
+    fn child_is_focused(child: &gtk::FlowBoxChild) -> bool {
+        child.has_focus()
+            || child.is_focus()
+            || child.state_flags().contains(gtk::StateFlags::FOCUSED)
+    }
+
+    fn focused_icon_name(flow: &gtk::FlowBox) -> Option<String> {
+        let mut child = flow.first_child();
+        while let Some(widget) = child {
+            let next = widget.next_sibling();
+            if let Ok(flow_child) = widget.downcast::<gtk::FlowBoxChild>() {
+                if child_is_focused(&flow_child)
+                    || icon_child_button(&flow_child)
+                        .map(|button| button.has_focus())
+                        .unwrap_or(false)
+                {
+                    return icon_child_button(&flow_child)
+                        .and_then(|button| button.icon_name())
+                        .map(|name| name.to_string());
+                }
+            }
+            child = next;
+        }
+        None
+    }
 }
