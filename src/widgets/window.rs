@@ -1026,6 +1026,10 @@ impl Window {
 
     fn rebuild_groups(&self) {
         let groups_box = self.imp().groups_box.get();
+        let scroll = groups_scrolled_window(&groups_box);
+        let scroll_value = scroll
+            .as_ref()
+            .map(|scrolled| scrolled.vadjustment().value());
         while let Some(child) = groups_box.first_child() {
             groups_box.remove(&child);
         }
@@ -1134,6 +1138,7 @@ impl Window {
             groups_box.insert(&card, -1);
         }
         self.refresh_device_groups();
+        restore_groups_scroll(scroll, scroll_value);
     }
 
     fn refresh_device_groups(&self) {
@@ -1234,6 +1239,33 @@ fn toggle_from_shortcut() {
             return;
         }
     }
+}
+
+fn groups_scrolled_window(groups_box: &gtk::FlowBox) -> Option<gtk::ScrolledWindow> {
+    let mut current = groups_box.parent();
+    while let Some(widget) = current {
+        if let Ok(scrolled) = widget.clone().downcast::<gtk::ScrolledWindow>() {
+            return Some(scrolled);
+        }
+        current = widget.parent();
+    }
+    None
+}
+
+fn restore_groups_scroll(scroll: Option<gtk::ScrolledWindow>, value: Option<f64>) {
+    let (Some(scroll), Some(value)) = (scroll, value) else {
+        return;
+    };
+    let apply = {
+        let scroll = scroll.clone();
+        move || {
+            let adj = scroll.vadjustment();
+            let max = (adj.upper() - adj.page_size()).max(adj.lower());
+            adj.set_value(value.clamp(adj.lower(), max));
+        }
+    };
+    apply();
+    glib::idle_add_local_once(apply);
 }
 
 fn split_address(address: &str) -> Option<(String, u32)> {
