@@ -491,6 +491,11 @@ impl Window {
             None => None,
         };
         if let Some(device) = self.imp().devices.find(id) {
+            if minutes.is_some() && !device.power() {
+                self.toast(&gettext("Turn the light on to set a sleep timer."));
+                return;
+            }
+            device.begin_sleep();
             device.set_delayoff(minutes.unwrap_or(0));
             device.refresh_status();
         }
@@ -680,23 +685,33 @@ impl Window {
                 }
             }
             BackendEvent::CommandFailed { id, reason } => {
+                let mut sleep_failed_while_off = false;
                 let name = self
                     .imp()
                     .devices
                     .find(id.as_str())
                     .map(|device| {
+                        let sleep_pending = device.sleep_pending();
                         device.revert();
+                        device.finish_sleep();
+                        sleep_failed_while_off = sleep_pending && !device.power();
                         device.name()
                     })
                     .unwrap_or_else(|| gettext("Light"));
-                let detail = match reason {
-                    yeelight::FailReason::Unsupported => {
-                        gettext("This light does not support that control.")
-                    }
-                    yeelight::FailReason::Timeout => gettext("The light did not respond."),
-                    yeelight::FailReason::Rejected(_) => gettext("The light rejected the change."),
-                };
-                self.toast(&format!("{name}: {detail}"));
+                if sleep_failed_while_off {
+                    self.toast(&gettext("Turn the light on to set a sleep timer."));
+                } else {
+                    let detail = match reason {
+                        yeelight::FailReason::Unsupported => {
+                            gettext("This light does not support that control.")
+                        }
+                        yeelight::FailReason::Timeout => gettext("The light did not respond."),
+                        yeelight::FailReason::Rejected(_) => {
+                            gettext("The light rejected the change.")
+                        }
+                    };
+                    self.toast(&format!("{name}: {detail}"));
+                }
             }
             BackendEvent::ProbeFailed { addr } => {
                 self.toast(

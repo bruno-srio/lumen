@@ -66,4 +66,4 @@ Minimum smooth duration is 30 ms. Lumen uses 200 ms for power and 250 ms for sli
 
 ## Capabilities
 
-Never assume a model supports a method. If `support` does not list it, Lumen hides the control and will not send the command. `set_bright`, `set_rgb`, `set_hsv`, and `set_ct_abx` are also rejected while the bulb is off, so those controls are insensitive until the light is on.
+Never assume a model supports a method. If `support` does not list it, Lumen hides the control and will not send the command. `set_bright`, `set_rgb`, `set_hsv`, and `set_ct_abx` are also rejected while the bulb is off, so those controls are insensitive until the light is on. `cron_add` is accepted only while the bulb is on.
