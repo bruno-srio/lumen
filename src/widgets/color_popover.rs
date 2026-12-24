@@ -118,6 +118,7 @@ impl ColorPopover {
         for (index, (name, choice)) in saved.into_iter().enumerate() {
             let button = gtk::Button::new();
             button.add_css_class("flat");
+            button.add_css_class("saved-color");
             button.set_tooltip_text(Some(&name));
             let swatch = gtk::Box::new(gtk::Orientation::Horizontal, 0);
             swatch.set_size_request(28, 28);
@@ -605,6 +606,11 @@ mod tests {
                 ("Warm".into(), TintChoice::Hsv { hue: 30, sat: 100 }),
                 ("Night".into(), TintChoice::Temperature(2700)),
             ]);
+            let saved = flow_child(&popover.imp().saved_swatches, 0)
+                .child()
+                .and_downcast::<gtk::Button>()
+                .expect("saved button");
+            assert!(saved.has_css_class("saved-color"));
             let chosen = Rc::new(RefCell::new(None));
             let chosen_for_cb = chosen.clone();
             popover.connect_selected(move |choice| {
