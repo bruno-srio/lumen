@@ -178,6 +178,7 @@ impl ColorPopover {
             button.add_controller(keys);
             flow.append(&button);
         }
+        skip_flow_child_focus(&flow);
     }
 
     fn wire_keyboard(&self) {
@@ -306,6 +307,7 @@ impl ColorPopover {
             });
             flow.append(&button);
         }
+        skip_flow_child_focus(&flow);
     }
 
     fn connect_scales(&self) {
@@ -363,6 +365,17 @@ impl ColorPopover {
                 },
             );
         });
+    }
+}
+
+fn skip_flow_child_focus(flow: &gtk::FlowBox) {
+    let mut child = flow.first_child();
+    while let Some(widget) = child {
+        let next = widget.next_sibling();
+        if let Ok(flow_child) = widget.downcast::<gtk::FlowBoxChild>() {
+            flow_child.set_focusable(false);
+        }
+        child = next;
     }
 }
 

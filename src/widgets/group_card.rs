@@ -288,6 +288,7 @@ fn icon_popover(on_choose: Box<dyn Fn(String)>, current: &str) -> gtk::Popover {
         });
         flow.insert(&button, -1);
     }
+    skip_flow_child_focus(&flow);
     popover.set_child(Some(&flow));
     let flow_for_show = flow.clone();
     let current_for_show = current.to_string();
@@ -324,6 +325,17 @@ fn icon_popover(on_choose: Box<dyn Fn(String)>, current: &str) -> gtk::Popover {
         activate_icon_child(child);
     });
     popover
+}
+
+fn skip_flow_child_focus(flow: &gtk::FlowBox) {
+    let mut child = flow.first_child();
+    while let Some(widget) = child {
+        let next = widget.next_sibling();
+        if let Ok(flow_child) = widget.downcast::<gtk::FlowBoxChild>() {
+            flow_child.set_focusable(false);
+        }
+        child = next;
+    }
 }
 
 fn icon_child_button(child: &gtk::FlowBoxChild) -> Option<gtk::ToggleButton> {
@@ -473,8 +485,8 @@ mod tests {
             let flow = popover_flow(&popover);
             assert!(!flow.can_target());
             let bath = icon_child(&flow, "lumen-bath-symbolic");
-            assert!(child_is_focused(&bath));
-            assert!(!child_is_focused(&icon_child(&flow, "lumen-lamp-symbolic")));
+            assert!(icon_is_focused(&bath));
+            assert!(!icon_is_focused(&icon_child(&flow, "lumen-lamp-symbolic")));
             let _: bool = flow.emit_by_name(
                 "move-cursor",
                 &[&gtk::MovementStep::VisualPositions, &1i32, &false, &false],
@@ -488,10 +500,14 @@ mod tests {
         });
     }
 
-    fn child_is_focused(child: &gtk::FlowBoxChild) -> bool {
-        child.has_focus()
-            || child.is_focus()
-            || child.state_flags().contains(gtk::StateFlags::FOCUSED)
+    fn icon_is_focused(child: &gtk::FlowBoxChild) -> bool {
+        icon_child_button(child)
+            .map(|button| {
+                button.has_focus()
+                    || button.is_focus()
+                    || button.state_flags().contains(gtk::StateFlags::FOCUSED)
+            })
+            .unwrap_or(false)
     }
 
     fn focused_icon_name(flow: &gtk::FlowBox) -> Option<String> {
@@ -499,11 +515,7 @@ mod tests {
         while let Some(widget) = child {
             let next = widget.next_sibling();
             if let Ok(flow_child) = widget.downcast::<gtk::FlowBoxChild>() {
-                if child_is_focused(&flow_child)
-                    || icon_child_button(&flow_child)
-                        .map(|button| button.has_focus())
-                        .unwrap_or(false)
-                {
+                if icon_is_focused(&flow_child) {
                     return icon_child_button(&flow_child)
                         .and_then(|button| button.icon_name())
                         .map(|name| name.to_string());
