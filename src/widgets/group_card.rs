@@ -224,7 +224,7 @@ impl GroupCard {
             );
             popover.set_saved(presets_for_show.as_ref()());
         });
-        popover.connect_selected(move |choice| tint(choice));
+        popover.connect_selected(tint);
         let presets_for_save = presets.clone();
         let popover_for_save = popover.downgrade();
         popover.connect_save(move |choice| {

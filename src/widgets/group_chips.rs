@@ -634,7 +634,7 @@ impl GroupChips {
         self.set_overflow_text(&overflow_text(marks.len()));
         let (_, natural, _, _) = button.measure(gtk::Orientation::Horizontal, -1);
         imp.overflow_reserve.set(natural.max(1));
-        self.install_overflow_popover(&button, marks);
+        self.install_overflow_popover(button, marks);
         self.queue_resize();
     }
 
@@ -668,7 +668,7 @@ impl GroupChips {
             hidden,
         ))]);
         let hidden_marks = marks.get(visible.min(marks.len())..).unwrap_or(&[]);
-        self.install_overflow_popover(&button, hidden_marks);
+        self.install_overflow_popover(button, hidden_marks);
     }
 
     fn install_overflow_popover(&self, button: &gtk::MenuButton, marks: &[GroupMark]) {
@@ -801,9 +801,7 @@ impl GroupChips {
         let source =
             glib::timeout_add_local(std::time::Duration::from_millis(HOVER_OPEN_MS), move || {
                 if let Some(chips) = chips.upgrade() {
-                    if let Some(source) = chips.imp().hover_open.borrow_mut().take() {
-                        std::mem::forget(source);
-                    }
+                    let _ = chips.imp().hover_open.borrow_mut().take();
                     chips.open_overflow_popover();
                 }
                 glib::ControlFlow::Break
@@ -846,9 +844,7 @@ impl GroupChips {
             std::time::Duration::from_millis(HOVER_CLOSE_MS),
             move || {
                 if let Some(chips) = chips.upgrade() {
-                    if let Some(source) = chips.imp().hover_close.borrow_mut().take() {
-                        std::mem::forget(source);
-                    }
+                    let _ = chips.imp().hover_close.borrow_mut().take();
                     let over_chip = chips
                         .imp()
                         .overflow
@@ -1417,7 +1413,7 @@ mod tests {
             let button = chips.imp().overflow.get().expect("overflow");
             assert!(button.has_css_class("group-overflow"));
             assert!(!button.property::<bool>("always-show-arrow"));
-            assert!(overflow_has_chevron(&button));
+            assert!(overflow_has_chevron(button));
             let popover = button.popover().expect("popover");
             assert_eq!(popover.position(), gtk::PositionType::Bottom);
             let rows = popover_chip_rows(&popover);
