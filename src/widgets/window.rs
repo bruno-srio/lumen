@@ -924,6 +924,10 @@ impl Window {
             }
         });
         dialog.present(Some(self));
+        let entry_for_focus = entry.clone();
+        glib::idle_add_local_once(move || {
+            entry_for_focus.grab_focus();
+        });
     }
 
     fn probe_address(&self, text: &str) {

@@ -63,6 +63,12 @@ impl GroupDialog {
             dialog.set_response_appearance("delete", adw::ResponseAppearance::Destructive);
         }
         dialog.set_response_appearance("save", adw::ResponseAppearance::Suggested);
+        dialog.set_default_response(Some("save"));
+        sync_group_save(&dialog);
+        let dialog_for_name = dialog.clone();
+        dialog.imp().name_entry.connect_changed(move |_| {
+            sync_group_save(&dialog_for_name);
+        });
 
         let checks: Rc<RefCell<Vec<(String, gtk::CheckButton)>>> =
             Rc::new(RefCell::new(Vec::new()));
@@ -85,14 +91,7 @@ impl GroupDialog {
             if response != "save" {
                 return;
             }
-            let name: String = dialog
-                .imp()
-                .name_entry
-                .text()
-                .trim()
-                .chars()
-                .take(64)
-                .collect();
+            let name = cleaned_group_name(&dialog.imp().name_entry.text());
             if name.is_empty() {
                 return;
             }
@@ -105,5 +104,42 @@ impl GroupDialog {
             on_save(name, members);
         });
         dialog.present(Some(parent));
+    }
+}
+
+fn cleaned_group_name(text: &str) -> String {
+    text.trim().chars().take(64).collect()
+}
+
+fn sync_group_save(dialog: &GroupDialog) {
+    dialog.set_response_enabled(
+        "save",
+        !cleaned_group_name(&dialog.imp().name_entry.text()).is_empty(),
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::gtk_tests::{ensure_resources, with_gtk};
+
+    #[test]
+    fn group_dialog_enter_saves_only_when_the_name_is_present() {
+        with_gtk(|| {
+            ensure_resources();
+            let dialog: GroupDialog = glib::Object::new();
+            dialog.set_default_response(Some("save"));
+            dialog.imp().name_entry.set_text("");
+            sync_group_save(&dialog);
+            assert_eq!(dialog.default_response().as_deref(), Some("save"));
+            assert_eq!(dialog.close_response(), "cancel");
+            assert!(dialog.imp().name_entry.activates_default());
+            assert!(!dialog.is_response_enabled("save"));
+
+            dialog.imp().name_entry.set_text("  Living Room  ");
+            sync_group_save(&dialog);
+            assert!(dialog.is_response_enabled("save"));
+            assert_eq!(cleaned_group_name("  Living Room  "), "Living Room");
+        });
     }
 }
