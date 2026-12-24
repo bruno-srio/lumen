@@ -159,11 +159,69 @@ Classify each relevant change as a new feature, an improvement, a bug fix, a sec
 
 Lumen uses `MAJOR.MINOR.PATCH`.
 
-- MAJOR: an incompatible change to public behavior or a supported interface.
-- MINOR: new backward-compatible functionality.
-- PATCH: backward-compatible fixes and maintenance.
+Every release preparation recommends the next version from the changes since the previous published release. Do not ask the maintainer to choose PATCH, MINOR, or MAJOR before that evaluation. The maintainer has final authority over the version. Do not assume the current version from an earlier conversation. Read the latest published tag and the version files.
 
-Before recommending a version, inspect the previous release, the actual changes, and the existing tags. Do not assume the next number. The maintainer decides the version.
+When more than one bump could apply, use the highest applicable bump: MAJOR, then MINOR, then PATCH. Do not decide from the number of commits, changed files, or bug fixes. Evaluate the actual impact of the changes.
+
+### PATCH
+
+Increment PATCH when the release primarily contains bug fixes and maintenance:
+
+- Bug fixes.
+- Small corrections.
+- Minor UI refinements.
+- Backward-compatible maintenance.
+- Dependency updates without significant functionality or compatibility changes.
+- Internal improvements that do not introduce meaningful new functionality.
+
+Example: `0.4.4` → `0.4.5`.
+
+Several releases that contain only bug fixes continue to increment PATCH.
+
+### MINOR
+
+Increment MINOR when the release introduces meaningful new functionality or substantial backward-compatible improvements:
+
+- New user-facing features.
+- New device controls.
+- New timer functionality.
+- New keyboard shortcuts.
+- Significant improvements to device management.
+- New configuration capabilities.
+- Substantial UX improvements that meaningfully expand existing functionality.
+
+Example: `0.4.4` → `0.5.0`. Reset PATCH to zero.
+
+A release that contains several bug fixes alongside meaningful new features normally receives a MINOR bump. New functionality still requires MINOR when the same release also contains bug fixes.
+
+### MAJOR
+
+Increment MAJOR for a deliberate major compatibility milestone or a substantial change that warrants a new major release:
+
+- Major architectural or application transitions.
+- Incompatible changes to established configuration formats.
+- Removal of important existing functionality.
+- Significant changes to supported interfaces or compatibility expectations.
+
+Example: `0.9.0` → `1.0.0`. Reset MINOR and PATCH to zero.
+
+### Pre-1.0.0
+
+Lumen is currently pre-1.0.0. Follow Semantic Versioning's pre-1.0.0 rules: a MINOR release may introduce breaking changes. Do not automatically recommend MAJOR solely because a breaking change exists before 1.0.0.
+
+Identify and document every breaking change. Evaluate its significance and explain whether a major milestone is justified.
+
+### Other cases
+
+- Changes that are purely internal do not automatically trigger MINOR.
+- Evaluate dependency updates by their actual compatibility and user-facing impact.
+- Security fixes are generally PATCH unless the release also contains meaningful new functionality or a major compatibility transition.
+- Breaking changes must always be identified in the release notes.
+- Unmerged and uncommitted changes do not influence the version recommendation for a release that targets the current committed `HEAD`.
+
+If the bump is ambiguous, recommend the most appropriate version and explain the uncertainty. Do not silently choose a number.
+
+The recommendation states the current version, the recommended version, the bump type, and the reason. When a lower bump would be insufficient, say why.
 
 A release version must match in:
 
@@ -224,7 +282,7 @@ Before presenting notes as ready, verify that:
 - The installation instructions match the asset that will be published.
 - User configuration is not described as preserved or migrated without evidence.
 
-Present the proposed version, the previous release, the branch, the commit range, the classified changes, the complete GitHub notes, the version and packaging review, the checks that were actually run, and anything still unresolved.
+Present the version recommendation first: the current version, the recommended version, the bump type, and the reasoning. Then present the previous release, the branch, the commit range, the classified changes, the complete GitHub notes, the version and packaging review, the checks that were actually run, and anything still unresolved.
 
 ## Publication
 
