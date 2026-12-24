@@ -27,7 +27,7 @@ cargo run -p yeelight-sim -- --latency-ms 200
 
 `--stuck-quota` makes every command fail with the firmware quota error. `--port-base 40000` pins the TCP ports.
 
-The simulator enforces the same limits as the specification: 4 TCP connections, 60 commands per minute per connection, and brightness or color commands rejected while the light is off.
+The simulator enforces the same limits as the specification: 4 TCP connections, 60 commands per minute per connection, and brightness, color, or sleep-timer commands rejected while the light is off.
 
 ## Manual checks against a real bulb
 
@@ -59,7 +59,7 @@ cargo run -p yeelight --example control -- BULB_IP:55443 bright 30
 - Light and dark system appearance, plus high contrast.
 - A narrow window (one card) and a wide window (up to three cards).
 - Keyboard only: Tab through a card, arrow keys on the sliders, Space on the power switch, F5 to search, F2 to rename, Ctrl+Q to quit.
-- Custom sleep timer: the minutes field is focused, + and − step the value, holding + or − repeats and speeds up, Enter sets the timer, and Escape cancels.
+- Custom sleep timer: the minutes field is focused, + and − step the value, holding + or − repeats and speeds up, Enter sets the timer, and Escape cancels. A powered-off light keeps its previous status and explains that the light must be on.
 - Rename, group, and add-light dialogs: the name or address field is focused, Enter activates the default action, and Escape cancels. An empty group name cannot be saved. In the color popover, Delete or Backspace removes the focused saved color.
 - A light that supports color, one that does not, and one that disappears (stop `yeelight-sim`, or unplug a bulb).
 - Rename a light, quit, and start again. The name should still be there.

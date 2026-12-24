@@ -211,6 +211,10 @@ msgstr "Esta lâmpada não oferece esse controle."
 msgid "The light rejected the change."
 msgstr "A lâmpada recusou a alteração."
 
+#: src/widgets/window.rs:503
+msgid "Turn the light on to set a sleep timer."
+msgstr "Ligue a lâmpada para usar o temporizador."
+
 #: src/widgets/window.rs:662
 #, rust-format
 msgid "No light answered at {}. Check LAN Control."

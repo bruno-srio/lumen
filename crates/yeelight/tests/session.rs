@@ -758,6 +758,110 @@ async fn simulated_sleep_timer_counts_down() {
 }
 
 #[tokio::test]
+async fn sleep_timer_succeeds_when_on_and_is_rejected_when_off() {
+    let sim = SimNetwork::start(SimConfig {
+        discovery_port: 0,
+        multicast: false,
+        bulbs: vec![BulbSpec::color("0x000000000000c011", "Timer")],
+        stuck_quota: false,
+        latency: Duration::ZERO,
+        drop_after: None,
+        cron_tick: Duration::from_secs(60),
+    })
+    .await
+    .unwrap();
+    let (commands, command_rx) = async_channel::bounded(32);
+    let (event_tx, events) = async_channel::bounded(32);
+    let manager = tokio::spawn(run_manager(
+        command_rx,
+        event_tx,
+        test_config(sim.discovery_addr()),
+    ));
+    let discovery = sim.discovery_addr();
+    let probe = std::net::SocketAddr::from((std::net::Ipv4Addr::LOCALHOST, discovery.port()));
+    commands
+        .send(BackendCommand::Probe { addr: probe })
+        .await
+        .unwrap();
+    let BackendEvent::DeviceSeen(info) = wait_for(&events, Duration::from_secs(3), |event| {
+        matches!(event, BackendEvent::DeviceSeen(_))
+    })
+    .await
+    else {
+        unreachable!()
+    };
+    wait_for(&events, Duration::from_secs(3), |event| {
+        matches!(
+            event,
+            BackendEvent::ConnectionChanged {
+                state: ConnectionState::Online,
+                ..
+            }
+        )
+    })
+    .await;
+
+    commands
+        .send(BackendCommand::SleepTimer {
+            id: info.id.clone(),
+            minutes: Some(15),
+        })
+        .await
+        .unwrap();
+    wait_for(&events, Duration::from_secs(2), |event| {
+        matches!(
+            event,
+            BackendEvent::StateChanged { state, .. } if state.delayoff == Some(15)
+        )
+    })
+    .await;
+    assert_eq!(sim.bulbs()[0].snapshot().await.delayoff, 15);
+
+    commands
+        .send(BackendCommand::SetPower {
+            id: info.id.clone(),
+            on: false,
+        })
+        .await
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(2), async {
+        loop {
+            if !sim.bulbs()[0].snapshot().await.power {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("bulb turned off");
+    let delay_before = sim.bulbs()[0].snapshot().await.delayoff;
+
+    commands
+        .send(BackendCommand::SleepTimer {
+            id: info.id.clone(),
+            minutes: Some(10),
+        })
+        .await
+        .unwrap();
+    let failed = wait_for(&events, Duration::from_secs(2), |event| {
+        matches!(event, BackendEvent::CommandFailed { .. })
+    })
+    .await;
+    assert!(matches!(
+        failed,
+        BackendEvent::CommandFailed {
+            reason: FailReason::Rejected(_),
+            ..
+        }
+    ));
+    assert_eq!(sim.bulbs()[0].snapshot().await.delayoff, delay_before);
+    assert_ne!(sim.bulbs()[0].snapshot().await.delayoff, 10);
+
+    let _ = commands.send(BackendCommand::Shutdown).await;
+    let _ = manager.await;
+}
+
+#[tokio::test]
 async fn track_rejects_public_ipv4_even_on_the_yeelight_port() {
     let (commands, command_rx) = async_channel::bounded(8);
     let (event_tx, events) = async_channel::bounded(8);

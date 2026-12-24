@@ -744,6 +744,9 @@ fn apply_command(
             })
         }
         "cron_add" => {
+            if !state.power {
+                return CommandOutcome::Error("device is off");
+            }
             let minutes = arg_u32(params, 1).unwrap_or(0);
             state.delayoff = minutes;
             CommandOutcome::Changed(LightState {

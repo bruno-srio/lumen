@@ -90,6 +90,8 @@ mod imp {
         pub confirmed_bright: Cell<u32>,
         pub confirmed_hue: Cell<u32>,
         pub confirmed_sat: Cell<u32>,
+        pub confirmed_delayoff: Cell<u32>,
+        pub sleep_pending: Cell<bool>,
         pub bright_hold: Cell<Option<Instant>>,
         pub color_hold: Cell<Option<Instant>>,
     }
@@ -204,6 +206,8 @@ impl DeviceObject {
             self.set_flowing(flowing);
         }
         if let Some(delayoff) = state.delayoff {
+            imp.confirmed_delayoff.set(delayoff);
+            imp.sleep_pending.set(false);
             self.set_delayoff(delayoff);
         }
         if let Some(name) = &state.name {
@@ -219,6 +223,18 @@ impl DeviceObject {
     pub fn user_power(&self, on: bool) {
         self.set_power(on);
         self.refresh_status();
+    }
+
+    pub fn begin_sleep(&self) {
+        self.imp().sleep_pending.set(true);
+    }
+
+    pub fn finish_sleep(&self) {
+        self.imp().sleep_pending.set(false);
+    }
+
+    pub fn sleep_pending(&self) -> bool {
+        self.imp().sleep_pending.get()
     }
 
     pub fn user_brightness(&self, value: u8) {
@@ -254,6 +270,9 @@ impl DeviceObject {
         self.set_brightness(imp.confirmed_bright.get());
         self.set_hue(imp.confirmed_hue.get());
         self.set_saturation(imp.confirmed_sat.get());
+        if imp.sleep_pending.get() {
+            self.set_delayoff(imp.confirmed_delayoff.get());
+        }
         self.refresh_status();
     }
 
@@ -284,10 +303,10 @@ impl DeviceObject {
             }
         } else if self.flowing() {
             gettext("Effect running")
-        } else if self.delayoff() > 0 {
-            gettext("Off in {} min").replace("{}", &self.delayoff().to_string())
         } else if !self.power() {
             gettext("Off")
+        } else if self.delayoff() > 0 {
+            gettext("Off in {} min").replace("{}", &self.delayoff().to_string())
         } else if self.has_brightness() {
             format!("{} · {}%", gettext("On"), self.brightness())
         } else {
@@ -395,6 +414,11 @@ mod tests {
         device.refresh_status();
         assert_eq!(device.status_text(), "Off in 25 min");
 
+        device.user_power(false);
+        device.set_delayoff(25);
+        device.refresh_status();
+        assert_eq!(device.status_text(), "Off");
+
         device.set_connection(&ConnectionState::Unavailable(UnavailableReason::Refused));
         assert!(device.status_text().contains("LAN Control"));
         device.set_connection(&ConnectionState::Unavailable(UnavailableReason::StuckQuota));
@@ -428,5 +452,90 @@ mod tests {
         };
         device.apply_state(&mixed);
         assert_eq!(device.name().chars().count(), yeelight::MAX_TEXT_CHARS);
+    }
+
+    #[test]
+    fn rejected_sleep_timer_restores_the_confirmed_delay() {
+        with_gtk(|| {
+            rejected_sleep_timer_restores_the_confirmed_delay_body();
+        });
+    }
+
+    fn rejected_sleep_timer_restores_the_confirmed_delay_body() {
+        let device = DeviceObject::new("0xabc");
+        device.set_capabilities(&Capabilities::from_support(
+            &["set_power".into(), "cron_add".into(), "cron_del".into()],
+            "color",
+        ));
+        device.set_connection(&ConnectionState::Online);
+        device.apply_state(&LightState {
+            power: Some(true),
+            delayoff: Some(15),
+            ..Default::default()
+        });
+        assert_eq!(device.status_text(), "Off in 15 min");
+
+        device.begin_sleep();
+        device.set_delayoff(30);
+        device.refresh_status();
+        assert_eq!(device.status_text(), "Off in 30 min");
+        device.revert();
+        device.finish_sleep();
+        assert_eq!(device.delayoff(), 15);
+        assert_eq!(device.status_text(), "Off in 15 min");
+        assert!(!device.sleep_pending());
+
+        device.apply_state(&LightState {
+            power: Some(false),
+            delayoff: Some(0),
+            ..Default::default()
+        });
+        device.begin_sleep();
+        device.set_delayoff(10);
+        device.refresh_status();
+        assert_eq!(device.delayoff(), 10);
+        assert_eq!(device.status_text(), "Off");
+        device.revert();
+        device.finish_sleep();
+        assert_eq!(device.delayoff(), 0);
+        assert_eq!(device.status_text(), "Off");
+    }
+
+    #[test]
+    fn successful_sleep_timer_updates_from_device_state() {
+        with_gtk(|| {
+            successful_sleep_timer_updates_from_device_state_body();
+        });
+    }
+
+    fn successful_sleep_timer_updates_from_device_state_body() {
+        let device = DeviceObject::new("0xabc");
+        device.set_capabilities(&Capabilities::from_support(
+            &[
+                "set_power".into(),
+                "set_bright".into(),
+                "cron_add".into(),
+                "cron_del".into(),
+            ],
+            "color",
+        ));
+        device.set_connection(&ConnectionState::Online);
+        device.apply_state(&LightState {
+            power: Some(true),
+            bright: Some(80),
+            delayoff: Some(0),
+            ..Default::default()
+        });
+        device.begin_sleep();
+        device.set_delayoff(15);
+        device.refresh_status();
+        assert_eq!(device.status_text(), "Off in 15 min");
+        device.apply_state(&LightState {
+            delayoff: Some(15),
+            ..Default::default()
+        });
+        assert_eq!(device.delayoff(), 15);
+        assert_eq!(device.status_text(), "Off in 15 min");
+        assert!(!device.sleep_pending());
     }
 }
