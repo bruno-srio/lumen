@@ -8,7 +8,7 @@ Lumen is a small GNOME application for controlling Yeelight lights on the local 
 
 Structured release notes replace the earlier GitHub descriptions, which were a short paragraph plus an install command. The new notes stay concise. They are not written at the length of a large server project.
 
-Release notes are a summarized, user-facing account of a release. They do not replace the documentation, the source code, the tests, or Git history. Those remain the technical record. The notes explain the outcome of that record in ordinary language.
+Release notes are a summarized, user-facing account of a release. They do not replace the documentation, the source code, the tests, or Git history. Those remain the technical record. The notes explain the outcome of that record in ordinary language. They should read as a carefully written product announcement.
 
 The audience is:
 
@@ -20,55 +20,112 @@ Release notes describe only the release being prepared. They do not describe unc
 
 ## Release note principles
 
-- Write in clear and accessible English.
+Public GitHub notes should read like a carefully written product announcement. They explain what changed and why it matters, without overwhelming the reader with implementation detail.
+
+- Write in clear, accessible English. Use conversational but professional sentences that a developer would write for users.
 - Keep descriptions concise but informative.
-- Explain user-facing outcomes rather than internal implementation.
+- Explain outcomes rather than listing every button, key, or interaction. Include important examples naturally inside the broader improvement.
+- Preserve meaningful detail. Each entry should still say what changed, where it applies, what a person can now do differently, or what problem was resolved.
 - Include useful technical terminology where it helps, such as Flatpak, LAN Control, or a sleep timer.
-- Group related changes rather than listing individual commits.
-- Avoid vague statements such as "various improvements" or "fixed several bugs".
+- Group related changes that address the same area, rather than listing individual commits or turning every interaction into its own bullet. Do not combine unrelated changes merely to shorten the notes.
+- Avoid vague statements such as "Improved the user experience", "various improvements", "various interface enhancements", "general stability improvements", or "fixed several bugs".
 - Never invent features, fixes, security improvements, or compatibility claims.
 - Distinguish user-facing changes from internal maintenance.
 - Do not exaggerate the importance of a change.
 - Avoid unnecessary repetition.
+- Do not omit a meaningful security change, breaking change, or compatibility notice to make the notes shorter.
+- Do not claim that a problem is fully resolved unless the implementation supports that claim.
+
+Prefer natural sentences over mechanical lists of operations. Avoid robotic or repetitive sentence structures, excessive semicolons, overly formal descriptions, and repeatedly starting entries with "Added", "Improved", "Implemented", or "Fixed". Do not become overly casual or use marketing language. Do not explain obvious behaviour.
 
 A typical feature release should aim for approximately 200–500 words. A smaller maintenance release should be shorter. There is no artificial minimum or maximum.
 
-Prefer a short labeled entry over a commit subject:
+Prefer a short labeled entry that describes the broader improvement:
 
 - **Device groups:** Each light shows its groups on one line. Groups that do not fit open from a chip.
 - **Connection recovery:** A light that changes address is remembered only after it reports its power or brightness.
+- **Keyboard navigation:** Colour palettes and group icons can now be navigated and selected entirely using the keyboard. Saved colours can also be removed without reaching for the mouse.
+
+Do not turn every interaction into a separate bullet:
+
+- Enter or Space applies the focused colour swatch or group icon.
+- Delete or Backspace removes a focused saved colour.
+- Tab moves directly between swatches and icons.
 
 Do not write entries such as "Refactored connection handling", "Updated dependencies", or "Added more tests" unless that work changes something a user or packager needs to know.
+
+## Style reference
+
+The following example shows the intended public style. It is a writing reference only. It is not a template to copy for later releases, and it is not evidence of a published release.
+
+```markdown
+# Lumen 0.4.5
+
+This release makes Lumen easier to navigate and use without a mouse. Keyboard support has been improved across dialogs, colour selection and group management, alongside a fix for sleep timers on powered-off lights.
+
+## Improvements
+
+- **Keyboard navigation:** You can now complete common actions using the keyboard, including renaming devices, creating groups, adding lights and setting sleep timers. Colour palettes and group icons can also be navigated and selected using Enter or Space, while saved colours can be removed with Delete or Backspace.
+- **Focus visibility:** Keyboard focus is now easier to identify throughout the interface, making it clearer which colour, group icon or slider you're interacting with.
+
+## Bug Fixes
+
+- **Sleep timer:** Fixed an issue where setting a sleep timer on a powered-off light could make it appear as though the timer had been scheduled successfully. Lumen now restores the previous timer status and explains that the light needs to be turned on.
+```
+
+Keep useful specifics such as Enter, Space, Delete, or Backspace when they help a reader, and fold them into the grouped entry rather than giving each key its own bullet.
+
+## Internal report and public notes
+
+The release preparation report and the GitHub release description serve different audiences.
+
+The internal report is for the maintainer. It may include the full change breakdown, commit range, branch status, implementation details, tests and verification, packaging information, unresolved issues, and versioning reasoning. Technical detail is appropriate there. Keep that report concise and well organized.
+
+The public GitHub notes are for people who use or install Lumen. They should:
+
+- Focus on user-facing changes.
+- Use natural language.
+- Consolidate related changes.
+- Avoid internal development details.
+- Avoid listing tests, refactoring, or CI changes unless that work matters to users or packagers.
+- Avoid implementation filenames and internal architecture references.
+- Remain readable without requiring technical knowledge.
+
+Never copy the internal change breakdown directly into the public release description.
+
+AppStream notes in `data/io.github.bruno_srio.Lumen.metainfo.xml.in` stay a short paragraph for software centers. Write that paragraph in the same public style, and keep it in agreement with the GitHub notes.
 
 ## Release note categories
 
 Include a category only when the release has something that belongs in it. Do not leave empty headings.
 
+Do not create a separate subsection for every minor interaction.
+
 ### 1. Overview
 
-Always present. Two or three sentences describing the release's purpose and most significant changes. Do not list every change here.
+Always present. A natural introduction of approximately two sentences describing the main changes. Do not list every change here.
 
 ### 2. New Features
 
-Newly introduced user-facing functionality. Say what a person can now do.
+Newly introduced user-facing functionality. Say what a person can now do. Group related capabilities where appropriate.
 
 ### 3. Improvements
 
-Enhancements to existing functionality, usability, performance, or accessibility. Say what became easier, clearer, or more reliable.
+Enhancements to existing functionality, usability, performance, or accessibility. Say what became easier, clearer, or more reliable. Consolidate related usability and interface changes into one entry when they address the same area.
 
 ### 4. Bug Fixes
 
-Corrections to previously broken or incorrect behavior. Name the problem and the effect on the person using the app.
+Corrections to previously broken or incorrect behavior. Explain the actual problem and its resolution in language users understand, including the effect on the person using the app.
 
 ### 5. Security
 
-Relevant security fixes, mitigations, and meaningful improvements. Be precise. A mitigation is not the same as a complete fix. Do not add a Security section merely because a release touches network code. Do not include details that would make an attack easier.
+Relevant security fixes, mitigations, and meaningful improvements. Be precise and accurate, without unnecessary implementation details. A mitigation is not the same as a complete fix. Do not add a Security section merely because a release touches network code. Do not include details that would make an attack easier. Do not omit a meaningful security change to keep the notes short.
 
 Lumen talks only to lights on the local network. It has no Yeelight account, cloud API, or telemetry. Those facts belong in the documentation. Repeat them in release notes only when the release changes them or when a notice is required for the update.
 
 ### 6. Breaking Changes
 
-Changes affecting compatibility, existing configurations, or established workflows. Explain what changed, who is affected, and what action is required. Use a GitHub warning block. Omit this section when there is no breaking change.
+Changes affecting compatibility, existing configurations, or established workflows. Clearly explain what changed, who is affected, the compatibility impact, and what action is required. Use a GitHub warning block. Omit this section when there is no breaking change. Do not omit a breaking change to keep the notes short.
 
 ```markdown
 > [!WARNING]
@@ -77,7 +134,7 @@ Changes affecting compatibility, existing configurations, or established workflo
 
 ### 7. Important Notices
 
-Information a person should know before updating, when it is not already a breaking change. Examples are a configuration migration, a changed permission, an installation requirement, deprecated behavior, or a known compatibility limit.
+Information a person genuinely needs to know before updating, when it is not already a breaking change. Examples are a configuration migration, a changed permission, an installation requirement, deprecated behavior, or a known compatibility limit. Include only notices that affect the update.
 
 LAN Control must be enabled in the Yeelight mobile app before a light will answer Lumen. Mention that in a release only when the release changes discovery, first-run setup, or installation expectations. The standing instructions stay in [LAN-CONTROL.md](LAN-CONTROL.md).
 
@@ -87,16 +144,16 @@ Refactoring, test infrastructure, CI, dependency updates, and build-system chang
 
 ### 9. Installation
 
-Always present on the GitHub release. Name the actual asset and the install command verified for that release. Do not invent a package name, download URL, or command.
+Always present on the GitHub release. Keep the instructions concise and accurate. Name the actual asset and the install command verified for that release. Do not invent a package name, download URL, or command.
 
 ## GitHub release format
 
-Use this Markdown structure. Omit any section that has no relevant changes, except Overview and Installation.
+Use this Markdown structure. Write the body in the public style described above. Omit any section that has no relevant changes, except Overview and Installation. Do not add a subsection for every minor interaction.
 
 ```markdown
 # Lumen X.Y.Z
 
-A short introduction describing the purpose and most important changes in this release.
+A natural introduction of approximately two sentences describing the main changes in this release.
 
 ## New Features
 
@@ -136,7 +193,7 @@ Replace `X.Y.Z` with the version being released. Confirm the asset name against 
 
 The GitHub release title is `Lumen X.Y.Z`. The tag is `vX.Y.Z`.
 
-AppStream release notes in `data/io.github.bruno_srio.Lumen.metainfo.xml.in` stay a short paragraph for software centers. That paragraph must agree with the GitHub notes. It does not need to repeat every section.
+AppStream release notes stay a short paragraph for software centers, written in the same public style. That paragraph must agree with the GitHub notes. It does not need to repeat every section.
 
 Do not rewrite the descriptions of releases that are already published.
 
@@ -153,7 +210,7 @@ Use the repository, not a previous summary, as the source of truth.
 
 If the branch, the version files, or the release range is unclear, stop and ask before drafting notes.
 
-Classify each relevant change as a new feature, an improvement, a bug fix, a security change, a breaking change, an important notice, or an internal change. Group related commits into one entry.
+Classify each relevant change as a new feature, an improvement, a bug fix, a security change, a breaking change, an important notice, or an internal change. Group related commits into one entry. In the public notes, group related user-facing changes that address the same area.
 
 ## Versioning
 
@@ -219,9 +276,19 @@ Identify and document every breaking change. Evaluate its significance and expla
 - Breaking changes must always be identified in the release notes.
 - Unmerged and uncommitted changes do not influence the version recommendation for a release that targets the current committed `HEAD`.
 
-If the bump is ambiguous, recommend the most appropriate version and explain the uncertainty. Do not silently choose a number.
+Make one clear, decisive recommendation from the inspected changes. Explain the deciding factors in a short paragraph. Do not present subjective uncertainty in place of a recommendation, and do not debate alternative versions at length.
 
-The recommendation states the current version, the recommended version, the bump type, and the reason. When a lower bump would be insufficient, say why.
+Mention an alternative only when genuine ambiguity could materially change the version decision. When a lower bump would be insufficient, say why as part of that same reasoning.
+
+The recommendation uses this structure:
+
+```markdown
+Recommended version: X.Y.Z (PATCH/MINOR/MAJOR)
+
+Reasoning: A short paragraph explaining why the changes justify this version increment.
+```
+
+Replace `X.Y.Z` with the version calculated from the repository. The internal report may also state the current version beside that recommendation.
 
 A release version must match in:
 
@@ -278,11 +345,13 @@ Before presenting notes as ready, verify that:
 - Documentation changes that affect users are reflected.
 - Unmerged or uncommitted work is not described as released.
 - Internal work is not presented as a user-facing feature.
+- Public notes follow the writing principles, group related changes, and are not a copy of the internal change breakdown.
 - Version numbers agree.
 - The installation instructions match the asset that will be published.
 - User configuration is not described as preserved or migrated without evidence.
+- Meaningful security changes, breaking changes, and compatibility notices are still present.
 
-Present the version recommendation first: the current version, the recommended version, the bump type, and the reasoning. Then present the previous release, the branch, the commit range, the classified changes, the complete GitHub notes, the version and packaging review, the checks that were actually run, and anything still unresolved.
+Present the version recommendation first, using the structure in the versioning section. Then present the internal report: the previous release, the branch, the commit range, the classified changes, the version and packaging review, the checks that were actually run, and anything still unresolved. Present the complete public GitHub notes separately, written to the public style in these guidelines.
 
 ## Publication
 
