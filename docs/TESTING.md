@@ -60,6 +60,7 @@ cargo run -p yeelight --example control -- BULB_IP:55443 bright 30
 - A narrow window (one card) and a wide window (up to three cards).
 - Keyboard only: Tab through a card, arrow keys on the sliders, Space on the power switch, F5 to search, F2 to rename, Ctrl+Q to quit.
 - Custom sleep timer: the minutes field is focused, + and − step the value, holding + or − repeats and speeds up, Enter sets the timer, and Escape cancels.
+- Rename, group, and add-light dialogs: the name or address field is focused, Enter activates the default action, and Escape cancels. An empty group name cannot be saved. In the color popover, Delete or Backspace removes the focused saved color.
 - A light that supports color, one that does not, and one that disappears (stop `yeelight-sim`, or unplug a bulb).
 - Rename a light, quit, and start again. The name should still be there.
 - Orca reads the light name, the power switch, and the brightness slider.

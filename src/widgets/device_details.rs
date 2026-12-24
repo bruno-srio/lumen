@@ -68,6 +68,7 @@ impl DeviceDetails {
         if device.custom_name().is_empty() {
             imp.name_row.set_text(&device.name());
         }
+        imp.name_row.set_activates_default(true);
         let address = if device.port() == 0 {
             device.address()
         } else {
@@ -113,4 +114,19 @@ impl DeviceDetails {
 
 fn limit_name(name: &str) -> String {
     name.trim().chars().take(64).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::gtk_tests::{ensure_resources, with_gtk};
+
+    #[test]
+    fn device_details_name_row_activates_default() {
+        with_gtk(|| {
+            ensure_resources();
+            let dialog: DeviceDetails = glib::Object::new();
+            assert!(dialog.imp().name_row.activates_default());
+        });
+    }
 }

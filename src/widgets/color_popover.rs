@@ -160,6 +160,20 @@ impl ColorPopover {
                 }
             });
             button.add_controller(long_press);
+            let popover = self.downgrade();
+            let keys = gtk::EventControllerKey::new();
+            keys.connect_key_pressed(move |_, key, _, _| {
+                if key != gdk::Key::Delete && key != gdk::Key::BackSpace {
+                    return glib::Propagation::Proceed;
+                }
+                if let Some(popover) = popover.upgrade() {
+                    if let Some(callback) = popover.imp().remove_callback.borrow().as_ref() {
+                        callback(index);
+                    }
+                }
+                glib::Propagation::Stop
+            });
+            button.add_controller(keys);
             flow.append(&button);
         }
     }

@@ -79,6 +79,24 @@ impl RenameDialog {
             }
         });
         dialog.set_response_appearance("save", adw::ResponseAppearance::Suggested);
+        dialog.set_default_response(Some("save"));
         dialog.present(Some(parent));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::gtk_tests::{ensure_resources, with_gtk};
+
+    #[test]
+    fn rename_dialog_enter_activates_save() {
+        with_gtk(|| {
+            ensure_resources();
+            let dialog: RenameDialog = glib::Object::new();
+            assert_eq!(dialog.default_response().as_deref(), Some("save"));
+            assert_eq!(dialog.close_response(), "cancel");
+            assert!(dialog.imp().name_entry.activates_default());
+        });
     }
 }
