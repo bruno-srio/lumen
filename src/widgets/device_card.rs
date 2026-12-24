@@ -1,14 +1,15 @@
 use super::group_chips::GroupChips;
 use super::{ColorPopover, TintChoice};
-use crate::commands::{card_menu_sections, clamp_sleep_minutes};
+use crate::commands::{card_menu_sections, parse_sleep_minutes};
 use crate::model::DeviceObject;
 use crate::store::{groups_containing, StoredGroup};
 use adw::prelude::*;
 use gettextrs::gettext;
 use glib::subclass::prelude::*;
 use gtk::subclass::prelude::*;
-use std::cell::{Cell, OnceCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::rc::Rc;
+use std::time::Duration;
 use yeelight::EffectPreset;
 
 pub struct CardHooks {
@@ -507,6 +508,7 @@ fn present_custom_sleep(parent: &impl IsA<gtk::Widget>, on_confirm: impl Fn(u32)
     let minutes = adw::SpinRow::with_range(1.0, 720.0, 1.0);
     minutes.set_digits(0);
     minutes.set_value(15.0);
+    minutes.set_climb_rate(0.0);
     minutes.set_title(&gettext("Minutes"));
     dialog.set_extra_child(Some(&minutes));
     dialog.add_response("cancel", &gettext("Cancel"));
@@ -514,15 +516,314 @@ fn present_custom_sleep(parent: &impl IsA<gtk::Widget>, on_confirm: impl Fn(u32)
     dialog.set_response_appearance("set", adw::ResponseAppearance::Suggested);
     dialog.set_default_response(Some("set"));
     dialog.set_close_response("cancel");
+    sync_sleep_response(&dialog, &minutes);
+
+    let submitted = Rc::new(Cell::new(false));
+    let minutes_for_change = minutes.clone();
+    let dialog_for_change = dialog.clone();
+    minutes.connect_changed(move |_| {
+        sync_sleep_response(&dialog_for_change, &minutes_for_change);
+    });
+
+    let hold = SleepHold::new(minutes.clone());
+    attach_sleep_hold_buttons(&minutes, &hold);
+    let hold_for_keys = hold.clone();
+    let dialog_for_keys = dialog.clone();
+    let submitted_for_keys = submitted.clone();
+    let keys = gtk::EventControllerKey::new();
+    keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+    keys.connect_key_pressed(move |_, key, _, state| {
+        handle_sleep_timer_key(
+            &dialog_for_keys,
+            &hold_for_keys,
+            &submitted_for_keys,
+            key,
+            state,
+        )
+    });
+    let hold_for_release = hold.clone();
+    keys.connect_key_released(move |_, key, _, _| {
+        hold_for_release.release_key(key);
+    });
+    minutes.add_controller(keys);
+
+    let hold_for_close = hold.clone();
+    dialog.connect_closed(move |_| {
+        hold_for_close.stop();
+    });
+    let hold_for_unmap = hold.clone();
+    minutes.connect_unmap(move |_| {
+        hold_for_unmap.stop();
+    });
+    if let Some(spin) = sleep_spin_button(&minutes) {
+        if let Some(text) = spin.delegate() {
+            let hold_for_focus = hold.clone();
+            text.connect_has_focus_notify(move |text| {
+                if !text.has_focus() {
+                    hold_for_focus.stop_keyboard();
+                }
+            });
+        }
+    }
+
+    let minutes_for_response = minutes.clone();
     dialog.connect_response(None, move |_, response| {
-        if response != "set" {
+        if response != "set" || submitted.replace(true) {
             return;
         }
-        if let Some(minutes) = clamp_sleep_minutes(minutes.value()) {
-            on_confirm(minutes);
+        if let Some(value) = displayed_sleep_minutes(&minutes_for_response) {
+            on_confirm(value);
         }
     });
     dialog.present(Some(parent));
+    let minutes_for_focus = minutes.clone();
+    glib::idle_add_local_once(move || {
+        minutes_for_focus.grab_focus();
+    });
+}
+
+fn sleep_spin_button(minutes: &adw::SpinRow) -> Option<gtk::SpinButton> {
+    minutes
+        .delegate()
+        .and_then(|delegate| delegate.downcast::<gtk::SpinButton>().ok())
+}
+
+fn displayed_sleep_minutes(minutes: &adw::SpinRow) -> Option<u32> {
+    parse_sleep_minutes(minutes.text().as_str())
+}
+
+fn sync_sleep_response(dialog: &adw::AlertDialog, minutes: &adw::SpinRow) {
+    dialog.set_response_enabled("set", displayed_sleep_minutes(minutes).is_some());
+}
+
+fn adjust_sleep_minutes(minutes: &adw::SpinRow, forward: bool) {
+    minutes.update();
+    if let Some(spin) = sleep_spin_button(minutes) {
+        let direction = if forward {
+            gtk::SpinType::StepForward
+        } else {
+            gtk::SpinType::StepBackward
+        };
+        spin.spin(direction, 1.0);
+    }
+    minutes.grab_focus();
+}
+
+fn confirm_sleep_timer(dialog: &adw::AlertDialog, minutes: &adw::SpinRow, submitted: &Cell<bool>) {
+    if submitted.get() {
+        return;
+    }
+    if displayed_sleep_minutes(minutes).is_none() {
+        minutes.update();
+        sync_sleep_response(dialog, minutes);
+        minutes.grab_focus();
+        return;
+    }
+    minutes.update();
+    if let Some(button) = dialog
+        .default_widget()
+        .and_then(|widget| widget.downcast::<gtk::Button>().ok())
+    {
+        button.emit_clicked();
+    }
+}
+
+const HOLD_DELAY_MS: u64 = 400;
+const HOLD_INTERVAL_START_MS: u64 = 150;
+const HOLD_INTERVAL_MIN_MS: u64 = 50;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum HoldInput {
+    Keyboard,
+    Mouse,
+}
+
+struct SleepHold {
+    minutes: adw::SpinRow,
+    direction: Cell<Option<bool>>,
+    input: Cell<Option<HoldInput>>,
+    source: RefCell<Option<glib::SourceId>>,
+    repeats: Cell<u32>,
+}
+
+impl SleepHold {
+    fn new(minutes: adw::SpinRow) -> Rc<Self> {
+        Rc::new(Self {
+            minutes,
+            direction: Cell::new(None),
+            input: Cell::new(None),
+            source: RefCell::new(None),
+            repeats: Cell::new(0),
+        })
+    }
+
+    fn press(self: &Rc<Self>, forward: bool, input: HoldInput) {
+        if self.direction.get() == Some(forward) && self.input.get() == Some(input) {
+            return;
+        }
+        self.stop();
+        self.direction.set(Some(forward));
+        self.input.set(Some(input));
+        self.repeats.set(0);
+        let before = self.minutes.value();
+        adjust_sleep_minutes(&self.minutes, forward);
+        if (self.minutes.value() - before).abs() < f64::EPSILON {
+            self.stop();
+            return;
+        }
+        self.schedule(Duration::from_millis(HOLD_DELAY_MS));
+    }
+
+    fn release_key(&self, key: gdk::Key) {
+        let Some(forward) = sleep_key_direction(key) else {
+            return;
+        };
+        if self.input.get() == Some(HoldInput::Keyboard) && self.direction.get() == Some(forward) {
+            self.stop();
+        }
+    }
+
+    fn stop_keyboard(&self) {
+        if self.input.get() == Some(HoldInput::Keyboard) {
+            self.stop();
+        }
+    }
+
+    fn stop(&self) {
+        self.direction.set(None);
+        self.input.set(None);
+        self.repeats.set(0);
+        if let Some(source) = self.source.borrow_mut().take() {
+            source.remove();
+        }
+    }
+
+    fn schedule(self: &Rc<Self>, delay: Duration) {
+        let hold = Rc::clone(self);
+        let source = glib::timeout_add_local(delay, move || {
+            hold.tick();
+            glib::ControlFlow::Break
+        });
+        *self.source.borrow_mut() = Some(source);
+    }
+
+    fn tick(self: &Rc<Self>) {
+        self.source.borrow_mut().take();
+        let Some(forward) = self.direction.get() else {
+            return;
+        };
+        let before = self.minutes.value();
+        adjust_sleep_minutes(&self.minutes, forward);
+        if (self.minutes.value() - before).abs() < f64::EPSILON {
+            self.stop();
+            return;
+        }
+        let repeats = self.repeats.get();
+        self.repeats.set(repeats.saturating_add(1));
+        self.schedule(hold_repeat_interval(repeats));
+    }
+}
+
+impl Drop for SleepHold {
+    fn drop(&mut self) {
+        if let Some(source) = self.source.borrow_mut().take() {
+            source.remove();
+        }
+    }
+}
+
+fn hold_repeat_interval(repeats: u32) -> Duration {
+    let span = (HOLD_INTERVAL_START_MS - HOLD_INTERVAL_MIN_MS) as f64;
+    let factor = 0.82f64.powi(repeats as i32);
+    let millis = (HOLD_INTERVAL_MIN_MS as f64 + span * factor).round() as u64;
+    Duration::from_millis(millis.max(HOLD_INTERVAL_MIN_MS))
+}
+
+fn sleep_key_direction(key: gdk::Key) -> Option<bool> {
+    match key {
+        gdk::Key::plus | gdk::Key::KP_Add => Some(true),
+        gdk::Key::minus | gdk::Key::KP_Subtract => Some(false),
+        _ => None,
+    }
+}
+
+fn sleep_step_buttons(minutes: &adw::SpinRow) -> (Option<gtk::Button>, Option<gtk::Button>) {
+    let Some(spin) = sleep_spin_button(minutes) else {
+        return (None, None);
+    };
+    let mut down = None;
+    let mut up = None;
+    let mut child = spin.first_child();
+    while let Some(widget) = child {
+        let next = widget.next_sibling();
+        if let Ok(button) = widget.downcast::<gtk::Button>() {
+            if button.has_css_class("down") {
+                down = Some(button);
+            } else if button.has_css_class("up") {
+                up = Some(button);
+            }
+        }
+        child = next;
+    }
+    (down, up)
+}
+
+fn attach_sleep_hold_buttons(minutes: &adw::SpinRow, hold: &Rc<SleepHold>) {
+    let (down, up) = sleep_step_buttons(minutes);
+    if let Some(button) = down {
+        attach_sleep_hold_button(&button, hold, false);
+    }
+    if let Some(button) = up {
+        attach_sleep_hold_button(&button, hold, true);
+    }
+}
+
+fn attach_sleep_hold_button(button: &gtk::Button, hold: &Rc<SleepHold>, forward: bool) {
+    let click = gtk::GestureClick::new();
+    click.set_button(1);
+    click.set_propagation_phase(gtk::PropagationPhase::Capture);
+    let hold_for_press = hold.clone();
+    click.connect_pressed(move |gesture, _, _, _| {
+        gesture.set_state(gtk::EventSequenceState::Claimed);
+        hold_for_press.press(forward, HoldInput::Mouse);
+    });
+    let hold_for_release = hold.clone();
+    click.connect_released(move |_, _, _, _| {
+        hold_for_release.stop();
+    });
+    let hold_for_cancel = hold.clone();
+    click.connect_cancel(move |_, _| {
+        hold_for_cancel.stop();
+    });
+    button.add_controller(click);
+}
+
+fn handle_sleep_timer_key(
+    dialog: &adw::AlertDialog,
+    hold: &Rc<SleepHold>,
+    submitted: &Cell<bool>,
+    key: gdk::Key,
+    state: gdk::ModifierType,
+) -> glib::Propagation {
+    if state.intersects(
+        gdk::ModifierType::CONTROL_MASK
+            | gdk::ModifierType::ALT_MASK
+            | gdk::ModifierType::SUPER_MASK,
+    ) {
+        return glib::Propagation::Proceed;
+    }
+    if let Some(forward) = sleep_key_direction(key) {
+        hold.press(forward, HoldInput::Keyboard);
+        return glib::Propagation::Stop;
+    }
+    match key {
+        gdk::Key::Return | gdk::Key::KP_Enter => {
+            hold.stop();
+            confirm_sleep_timer(dialog, &hold.minutes, submitted);
+            glib::Propagation::Stop
+        }
+        _ => glib::Propagation::Proceed,
+    }
 }
 
 fn indicator(device: &DeviceObject) -> (u8, u8, u8) {
@@ -646,6 +947,261 @@ mod tests {
             assert!(one_card > 0);
             assert!(card.imp().brightness_row.is_visible());
             assert!(card.imp().color_button.is_visible());
+        });
+    }
+
+    fn sleep_row(value: f64) -> adw::SpinRow {
+        let minutes = adw::SpinRow::with_range(1.0, 720.0, 1.0);
+        minutes.set_digits(0);
+        minutes.set_value(value);
+        minutes
+    }
+
+    #[test]
+    fn sleep_timer_plus_and_minus_use_the_spin_buttons() {
+        with_gtk(|| {
+            let minutes = sleep_row(15.0);
+            adjust_sleep_minutes(&minutes, true);
+            assert_eq!(minutes.value(), 16.0);
+            adjust_sleep_minutes(&minutes, true);
+            assert_eq!(minutes.value(), 17.0);
+            adjust_sleep_minutes(&minutes, false);
+            assert_eq!(minutes.value(), 16.0);
+        });
+    }
+
+    #[test]
+    fn sleep_timer_adjustment_commits_typed_text_first() {
+        with_gtk(|| {
+            let minutes = sleep_row(15.0);
+            minutes.set_text("20");
+            assert_eq!(minutes.value(), 15.0);
+            adjust_sleep_minutes(&minutes, true);
+            assert_eq!(minutes.value(), 21.0);
+            assert_eq!(displayed_sleep_minutes(&minutes), Some(21));
+        });
+    }
+
+    #[test]
+    fn sleep_timer_adjustment_stops_at_the_limits() {
+        with_gtk(|| {
+            let minutes = sleep_row(1.0);
+            adjust_sleep_minutes(&minutes, false);
+            assert_eq!(minutes.value(), 1.0);
+            minutes.set_value(720.0);
+            adjust_sleep_minutes(&minutes, true);
+            assert_eq!(minutes.value(), 720.0);
+        });
+    }
+
+    #[test]
+    fn sleep_timer_keys_adjust_confirm_and_ignore_other_shortcuts() {
+        with_gtk(|| {
+            let dialog = adw::AlertDialog::new(Some("Custom Timer"), None);
+            let minutes = sleep_row(15.0);
+            dialog.set_extra_child(Some(&minutes));
+            dialog.add_response("cancel", "Cancel");
+            dialog.add_response("set", "Set Timer");
+            dialog.set_default_response(Some("set"));
+            let window = adw::Window::new();
+            window.present();
+            dialog.present(Some(&window));
+            for _ in 0..8 {
+                let _ = glib::MainContext::default().iteration(false);
+            }
+            let hold = SleepHold::new(minutes.clone());
+            let submitted = Rc::new(Cell::new(false));
+            let confirmed = Rc::new(Cell::new(None));
+            let confirmed_for_response = confirmed.clone();
+            let minutes_for_response = minutes.clone();
+            let submitted_for_response = submitted.clone();
+            dialog.connect_response(None, move |_, response| {
+                if response == "set" && !submitted_for_response.replace(true) {
+                    confirmed_for_response.set(displayed_sleep_minutes(&minutes_for_response));
+                }
+            });
+
+            assert_eq!(
+                handle_sleep_timer_key(
+                    &dialog,
+                    &hold,
+                    &submitted,
+                    gdk::Key::plus,
+                    gdk::ModifierType::empty(),
+                ),
+                glib::Propagation::Stop
+            );
+            assert_eq!(minutes.value(), 16.0);
+            hold.release_key(gdk::Key::plus);
+            assert_eq!(
+                handle_sleep_timer_key(
+                    &dialog,
+                    &hold,
+                    &submitted,
+                    gdk::Key::minus,
+                    gdk::ModifierType::empty(),
+                ),
+                glib::Propagation::Stop
+            );
+            assert_eq!(minutes.value(), 15.0);
+            hold.release_key(gdk::Key::minus);
+            adjust_sleep_minutes(&minutes, true);
+
+            assert_eq!(
+                handle_sleep_timer_key(
+                    &dialog,
+                    &hold,
+                    &submitted,
+                    gdk::Key::KP_Subtract,
+                    gdk::ModifierType::empty(),
+                ),
+                glib::Propagation::Stop
+            );
+            assert_eq!(minutes.value(), 15.0);
+            hold.release_key(gdk::Key::KP_Subtract);
+
+            minutes.set_text("20");
+            assert_eq!(
+                handle_sleep_timer_key(
+                    &dialog,
+                    &hold,
+                    &submitted,
+                    gdk::Key::KP_Add,
+                    gdk::ModifierType::empty(),
+                ),
+                glib::Propagation::Stop
+            );
+            assert_eq!(minutes.value(), 21.0);
+            hold.release_key(gdk::Key::KP_Add);
+
+            minutes.set_text("");
+            confirm_sleep_timer(&dialog, &minutes, &submitted);
+            assert!(!submitted.get());
+            assert_eq!(confirmed.get(), None);
+
+            minutes.set_text("18");
+            assert_eq!(
+                handle_sleep_timer_key(
+                    &dialog,
+                    &hold,
+                    &submitted,
+                    gdk::Key::Return,
+                    gdk::ModifierType::empty(),
+                ),
+                glib::Propagation::Stop
+            );
+            for _ in 0..8 {
+                let _ = glib::MainContext::default().iteration(false);
+            }
+            assert_eq!(confirmed.get(), Some(18));
+
+            submitted.set(false);
+            confirmed.set(None);
+            minutes.set_value(18.0);
+            dialog.present(Some(&window));
+            for _ in 0..8 {
+                let _ = glib::MainContext::default().iteration(false);
+            }
+            confirm_sleep_timer(&dialog, &minutes, &submitted);
+            confirm_sleep_timer(&dialog, &minutes, &submitted);
+            for _ in 0..8 {
+                let _ = glib::MainContext::default().iteration(false);
+            }
+            assert_eq!(confirmed.get(), Some(18));
+            assert!(submitted.get());
+
+            assert_eq!(
+                handle_sleep_timer_key(
+                    &dialog,
+                    &hold,
+                    &submitted,
+                    gdk::Key::plus,
+                    gdk::ModifierType::CONTROL_MASK,
+                ),
+                glib::Propagation::Proceed
+            );
+        });
+    }
+
+    fn pump_for(duration: Duration) {
+        let start = std::time::Instant::now();
+        while start.elapsed() < duration {
+            let _ = glib::MainContext::default().iteration(false);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    #[test]
+    fn sleep_timer_hold_repeats_and_stops_on_release() {
+        with_gtk(|| {
+            let minutes = sleep_row(15.0);
+            let hold = SleepHold::new(minutes.clone());
+            hold.press(true, HoldInput::Keyboard);
+            assert_eq!(minutes.value(), 16.0);
+            hold.press(true, HoldInput::Keyboard);
+            assert_eq!(minutes.value(), 16.0, "key repeat must not double-step");
+            pump_for(Duration::from_millis(200));
+            assert_eq!(
+                minutes.value(),
+                16.0,
+                "repeat should wait for the initial delay"
+            );
+            pump_for(Duration::from_millis(280));
+            assert!(minutes.value() >= 17.0);
+            let held = minutes.value();
+            hold.release_key(gdk::Key::plus);
+            pump_for(Duration::from_millis(250));
+            assert_eq!(minutes.value(), held);
+        });
+    }
+
+    #[test]
+    fn sleep_timer_hold_accelerates_and_stops_at_the_limit() {
+        with_gtk(|| {
+            assert!(hold_repeat_interval(0) > hold_repeat_interval(4));
+            assert_eq!(
+                hold_repeat_interval(40),
+                Duration::from_millis(HOLD_INTERVAL_MIN_MS)
+            );
+
+            let minutes = sleep_row(719.0);
+            let hold = SleepHold::new(minutes.clone());
+            hold.press(true, HoldInput::Mouse);
+            assert_eq!(minutes.value(), 720.0);
+            pump_for(Duration::from_millis(500));
+            assert_eq!(minutes.value(), 720.0);
+            hold.stop();
+
+            minutes.set_value(2.0);
+            hold.press(false, HoldInput::Keyboard);
+            pump_for(Duration::from_millis(900));
+            assert_eq!(minutes.value(), 1.0);
+            hold.stop();
+            pump_for(Duration::from_millis(200));
+            assert_eq!(minutes.value(), 1.0);
+        });
+    }
+
+    #[test]
+    fn sleep_timer_spin_row_exposes_step_buttons() {
+        with_gtk(|| {
+            let minutes = sleep_row(15.0);
+            let (down, up) = sleep_step_buttons(&minutes);
+            assert!(down.is_some());
+            assert!(up.is_some());
+        });
+    }
+
+    #[test]
+    fn sleep_timer_hold_stops_when_the_dialog_closes() {
+        with_gtk(|| {
+            let minutes = sleep_row(15.0);
+            let hold = SleepHold::new(minutes.clone());
+            hold.press(true, HoldInput::Keyboard);
+            assert_eq!(minutes.value(), 16.0);
+            hold.stop();
+            pump_for(Duration::from_millis(500));
+            assert_eq!(minutes.value(), 16.0);
         });
     }
 }

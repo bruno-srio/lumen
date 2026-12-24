@@ -94,6 +94,16 @@ pub fn clamp_sleep_minutes(minutes: f64) -> Option<u32> {
     Some(rounded as u32)
 }
 
+/// Parse the custom timer field. Empty, signed, or out-of-range text is rejected.
+pub fn parse_sleep_minutes(text: &str) -> Option<u32> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() || trimmed.starts_with(['+', '-']) {
+        return None;
+    }
+    let value: f64 = trimmed.parse().ok()?;
+    clamp_sleep_minutes(value)
+}
+
 /// Toggle All turns the lights off when any reachable one is on, and on otherwise.
 pub fn toggle_all_target(members: &[FanoutMember]) -> bool {
     let any_on = members
@@ -159,6 +169,22 @@ mod tests {
         assert_eq!(clamp_sleep_minutes(0.0), None);
         assert_eq!(clamp_sleep_minutes(721.0), None);
         assert_eq!(clamp_sleep_minutes(f64::NAN), None);
+    }
+
+    #[test]
+    fn parse_sleep_minutes_rejects_empty_signed_and_out_of_range() {
+        assert_eq!(parse_sleep_minutes("15"), Some(15));
+        assert_eq!(parse_sleep_minutes(" 20 "), Some(20));
+        assert_eq!(parse_sleep_minutes("15.4"), Some(15));
+        assert_eq!(parse_sleep_minutes("1"), Some(1));
+        assert_eq!(parse_sleep_minutes("720"), Some(720));
+        assert_eq!(parse_sleep_minutes(""), None);
+        assert_eq!(parse_sleep_minutes("   "), None);
+        assert_eq!(parse_sleep_minutes("0"), None);
+        assert_eq!(parse_sleep_minutes("-3"), None);
+        assert_eq!(parse_sleep_minutes("+15"), None);
+        assert_eq!(parse_sleep_minutes("721"), None);
+        assert_eq!(parse_sleep_minutes("abc"), None);
     }
 
     #[test]
