@@ -43,6 +43,26 @@ button.group-icon {
   padding: 6px;
 }
 
+/* Palette items keep a slightly clearer native-style border. Regular
+   buttons stay on the theme focus ring. */
+button.group-icon:focus-visible,
+button.color-swatch:focus-visible,
+button.saved-color:focus-visible {
+  outline: 2px solid @accent_color;
+  outline-offset: 2px;
+}
+
+/* Scale focus belongs on the knob only, never around the whole slider. */
+scale:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+
+scale:focus-visible > trough > slider {
+  outline: 2px solid @accent_color;
+  outline-offset: 2px;
+}
+
 button.group-icon-button {
   min-width: 36px;
   min-height: 36px;
