@@ -13,17 +13,17 @@ use std::time::Duration;
 use yeelight::EffectPreset;
 
 pub struct CardHooks {
-    pub rename: Box<dyn Fn()>,
-    pub details: Box<dyn Fn()>,
-    pub power: Box<dyn Fn(bool)>,
-    pub brightness: Box<dyn Fn(u8)>,
-    pub tint: Box<dyn Fn(TintChoice)>,
-    pub effect: Box<dyn Fn(EffectPreset)>,
-    pub stop_effect: Box<dyn Fn()>,
-    pub sleep: Box<dyn Fn(Option<u32>)>,
-    pub save_preset: Box<dyn Fn(TintChoice)>,
-    pub remove_preset: Box<dyn Fn(usize)>,
-    pub presets: Box<dyn Fn() -> Vec<(String, TintChoice)>>,
+    pub rename: Rc<dyn Fn()>,
+    pub details: Rc<dyn Fn()>,
+    pub power: Rc<dyn Fn(bool)>,
+    pub brightness: Rc<dyn Fn(u8)>,
+    pub tint: Rc<dyn Fn(TintChoice)>,
+    pub effect: Rc<dyn Fn(EffectPreset)>,
+    pub stop_effect: Rc<dyn Fn()>,
+    pub sleep: Rc<dyn Fn(Option<u32>)>,
+    pub save_preset: Rc<dyn Fn(TintChoice)>,
+    pub remove_preset: Rc<dyn Fn(usize)>,
+    pub presets: Rc<dyn Fn() -> Vec<(String, TintChoice)>>,
 }
 
 mod imp {
@@ -99,29 +99,8 @@ impl DeviceCard {
     pub fn new(device: &DeviceObject, hooks: CardHooks) -> Self {
         let card: Self = glib::Object::new();
         card.set_widget_name(&device.device_id());
-        let CardHooks {
-            rename,
-            details,
-            effect,
-            stop_effect,
-            sleep,
-            power,
-            brightness,
-            tint,
-            save_preset,
-            remove_preset,
-            presets,
-        } = hooks;
-        card.install_actions(device, rename, details, effect, stop_effect, sleep);
-        card.bind(
-            device,
-            power,
-            brightness,
-            tint,
-            save_preset,
-            remove_preset,
-            presets,
-        );
+        card.install_actions(device, &hooks);
+        card.bind(device, &hooks);
         card
     }
 
@@ -156,16 +135,13 @@ impl DeviceCard {
         chips.set_marks(&marks);
     }
 
-    fn bind(
-        &self,
-        device: &DeviceObject,
-        on_power: Box<dyn Fn(bool)>,
-        on_brightness: Box<dyn Fn(u8)>,
-        on_tint: Box<dyn Fn(TintChoice)>,
-        on_save: Box<dyn Fn(TintChoice)>,
-        on_remove: Box<dyn Fn(usize)>,
-        presets: Box<dyn Fn() -> Vec<(String, TintChoice)>>,
-    ) {
+    fn bind(&self, device: &DeviceObject, hooks: &CardHooks) {
+        let on_power = hooks.power.clone();
+        let on_brightness = hooks.brightness.clone();
+        let on_tint = hooks.tint.clone();
+        let on_save = hooks.save_preset.clone();
+        let on_remove = hooks.remove_preset.clone();
+        let presets = hooks.presets.clone();
         let imp = self.imp();
         device
             .bind_property("name", &imp.name_label.get(), "label")
@@ -284,7 +260,6 @@ impl DeviceCard {
             }
         });
         let popover_for_save = popover.downgrade();
-        let presets = Rc::new(presets);
         let presets_for_save = presets.clone();
         popover.connect_save(move |choice| {
             on_save(choice);
@@ -362,15 +337,12 @@ impl DeviceCard {
             ))]);
     }
 
-    fn install_actions(
-        &self,
-        device: &DeviceObject,
-        on_rename: Box<dyn Fn()>,
-        on_details: Box<dyn Fn()>,
-        on_effect: Box<dyn Fn(EffectPreset)>,
-        on_stop_effect: Box<dyn Fn()>,
-        on_sleep: Box<dyn Fn(Option<u32>)>,
-    ) {
+    fn install_actions(&self, device: &DeviceObject, hooks: &CardHooks) {
+        let on_rename = hooks.rename.clone();
+        let on_details = hooks.details.clone();
+        let on_effect = hooks.effect.clone();
+        let on_stop_effect = hooks.stop_effect.clone();
+        let on_sleep = hooks.sleep.clone();
         let refresh_menu = {
             let card = self.clone();
             let device = device.clone();
@@ -387,7 +359,6 @@ impl DeviceCard {
         }
 
         let group = gio::SimpleActionGroup::new();
-        let on_effect = Rc::new(on_effect);
         for (name, preset, needs_color) in [
             ("candle", EffectPreset::Candle, false),
             ("sunrise", EffectPreset::Sunrise, false),
@@ -418,7 +389,6 @@ impl DeviceCard {
         }
         group.add_action(&stop);
 
-        let on_sleep = Rc::new(on_sleep);
         for (name, minutes) in [
             ("sleep-15", Some(15u32)),
             ("sleep-30", Some(30)),
@@ -854,17 +824,17 @@ mod tests {
 
     fn idle_hooks() -> CardHooks {
         CardHooks {
-            rename: Box::new(|| {}),
-            details: Box::new(|| {}),
-            power: Box::new(|_| {}),
-            brightness: Box::new(|_| {}),
-            tint: Box::new(|_| {}),
-            effect: Box::new(|_| {}),
-            stop_effect: Box::new(|| {}),
-            sleep: Box::new(|_| {}),
-            save_preset: Box::new(|_| {}),
-            remove_preset: Box::new(|_| {}),
-            presets: Box::new(Vec::new),
+            rename: Rc::new(|| {}),
+            details: Rc::new(|| {}),
+            power: Rc::new(|_| {}),
+            brightness: Rc::new(|_| {}),
+            tint: Rc::new(|_| {}),
+            effect: Rc::new(|_| {}),
+            stop_effect: Rc::new(|| {}),
+            sleep: Rc::new(|_| {}),
+            save_preset: Rc::new(|_| {}),
+            remove_preset: Rc::new(|_| {}),
+            presets: Rc::new(Vec::new),
         }
     }
 

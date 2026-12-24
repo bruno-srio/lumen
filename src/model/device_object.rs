@@ -414,14 +414,18 @@ mod tests {
         let device = DeviceObject::new("0xabc");
         device.set_model("color");
         let long = "n".repeat(200);
-        let mut state = LightState::default();
-        state.name = Some(long);
+        let state = LightState {
+            name: Some(long),
+            ..Default::default()
+        };
         device.apply_state(&state);
         assert_eq!(device.bulb_name().chars().count(), yeelight::MAX_TEXT_CHARS);
         assert!(!device.bulb_name().chars().any(|c| c.is_control()));
 
-        let mut mixed = LightState::default();
-        mixed.name = Some(format!("Kitchen\n{}", "z".repeat(80)));
+        let mixed = LightState {
+            name: Some(format!("Kitchen\n{}", "z".repeat(80))),
+            ..Default::default()
+        };
         device.apply_state(&mixed);
         assert_eq!(device.name().chars().count(), yeelight::MAX_TEXT_CHARS);
     }

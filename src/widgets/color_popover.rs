@@ -12,6 +12,7 @@ pub enum TintChoice {
 }
 
 type ColorCallback = Box<dyn Fn(TintChoice)>;
+type RemoveCallback = Box<dyn Fn(usize)>;
 
 mod imp {
     use super::*;
@@ -40,7 +41,7 @@ mod imp {
         pub updating: Cell<bool>,
         pub callback: RefCell<Option<ColorCallback>>,
         pub save_callback: RefCell<Option<ColorCallback>>,
-        pub remove_callback: RefCell<Option<Box<dyn Fn(usize)>>>,
+        pub remove_callback: RefCell<Option<RemoveCallback>>,
     }
 
     #[glib::object_subclass]

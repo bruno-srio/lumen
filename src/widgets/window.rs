@@ -22,6 +22,7 @@ use gtk::prelude::*;
 use gtk::subclass::prelude::*;
 use std::cell::{Cell, OnceCell, RefCell};
 use std::net::SocketAddr;
+use std::rc::Rc;
 use yeelight::{
     allows_control, BackendCommand, BackendEvent, Capabilities, ColorUpdate, ConnectionState,
     DeviceId, EffectPreset, UnavailableReason,
@@ -279,27 +280,27 @@ impl Window {
                 let card = DeviceCard::new(
                     &device,
                     CardHooks {
-                        rename: Box::new(move || {
+                        rename: Rc::new(move || {
                             if let Some(window) = window_rename.upgrade() {
                                 window.rename(&rename_id);
                             }
                         }),
-                        details: Box::new(move || {
+                        details: Rc::new(move || {
                             if let Some(window) = window_details.upgrade() {
                                 window.show_details(&details_id);
                             }
                         }),
-                        power: Box::new(move |on| {
+                        power: Rc::new(move |on| {
                             if let Some(window) = window_power.upgrade() {
                                 window.send_power(&power_id, on);
                             }
                         }),
-                        brightness: Box::new(move |brightness| {
+                        brightness: Rc::new(move |brightness| {
                             if let Some(window) = window_brightness.upgrade() {
                                 window.send_brightness(&brightness_id, brightness);
                             }
                         }),
-                        tint: Box::new(move |choice| {
+                        tint: Rc::new(move |choice| {
                             if let Some(window) = window_color.upgrade() {
                                 window.send_tint(&color_id, choice);
                             }
@@ -307,7 +308,7 @@ impl Window {
                         effect: {
                             let window = window.clone();
                             let id = id.clone();
-                            Box::new(move |preset| {
+                            Rc::new(move |preset| {
                                 if let Some(window) = window.upgrade() {
                                     window.send_effect(&id, preset);
                                 }
@@ -316,7 +317,7 @@ impl Window {
                         stop_effect: {
                             let window = window.clone();
                             let id = id.clone();
-                            Box::new(move || {
+                            Rc::new(move || {
                                 if let Some(window) = window.upgrade() {
                                     window.send_stop_effect(&id);
                                 }
@@ -325,7 +326,7 @@ impl Window {
                         sleep: {
                             let window = window.clone();
                             let id = id.clone();
-                            Box::new(move |minutes| {
+                            Rc::new(move |minutes| {
                                 if let Some(window) = window.upgrade() {
                                     window.send_sleep(&id, minutes);
                                 }
@@ -333,7 +334,7 @@ impl Window {
                         },
                         save_preset: {
                             let window = window.clone();
-                            Box::new(move |choice| {
+                            Rc::new(move |choice| {
                                 if let Some(window) = window.upgrade() {
                                     window.remember_preset(choice);
                                 }
@@ -341,7 +342,7 @@ impl Window {
                         },
                         remove_preset: {
                             let window = window.clone();
-                            Box::new(move |index| {
+                            Rc::new(move |index| {
                                 if let Some(window) = window.upgrade() {
                                     window.forget_preset(index);
                                 }
@@ -349,7 +350,7 @@ impl Window {
                         },
                         presets: {
                             let window = window.clone();
-                            Box::new(move || {
+                            Rc::new(move || {
                                 window
                                     .upgrade()
                                     .map(|window| window.preset_choices())
