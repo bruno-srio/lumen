@@ -27,7 +27,12 @@ Public GitHub notes should read like a carefully written product announcement. T
 - Explain outcomes rather than listing every button, key, or interaction. Include important examples naturally inside the broader improvement.
 - Preserve meaningful detail. Each entry should still say what changed, where it applies, what a person can now do differently, or what problem was resolved.
 - Include useful technical terminology where it helps, such as Flatpak, LAN Control, or a sleep timer.
-- Group related changes that address the same area, rather than listing individual commits or turning every interaction into its own bullet. Do not combine unrelated changes merely to shorten the notes.
+- Group closely related changes under a broader, meaningful heading, rather than listing individual commits or turning every interaction into its own bullet. Do not combine unrelated changes merely to shorten the notes.
+- Prioritise the user-facing outcome over the individual implementation details.
+- Avoid giving every dialog, button, shortcut, or interaction its own release-note entry when they contribute to the same improvement.
+- Prefer a small number of substantial entries over many narrowly scoped ones.
+- Include individual details only when they help users understand a meaningful difference or limitation.
+- Do not sacrifice important information merely to make the notes shorter.
 - Avoid vague statements such as "Improved the user experience", "various improvements", "various interface enhancements", "general stability improvements", or "fixed several bugs".
 - Never invent features, fixes, security improvements, or compatibility claims.
 - Distinguish user-facing changes from internal maintenance.
@@ -40,11 +45,13 @@ Prefer natural sentences over mechanical lists of operations. Avoid robotic or r
 
 A typical feature release should aim for approximately 200–500 words. A smaller maintenance release should be shorter. There is no artificial minimum or maximum.
 
+For a typical release, aim for approximately 2–4 meaningful entries across the relevant categories, rather than a separate entry for every commit or small improvement. This is a guideline, not a hard limit. Larger releases may naturally require more entries. Each entry should represent a meaningful improvement, fix, or notice.
+
 Prefer a short labeled entry that describes the broader improvement:
 
 - **Device groups:** Each light shows its groups on one line. Groups that do not fit open from a chip.
 - **Connection recovery:** A light that changes address is remembered only after it reports its power or brightness.
-- **Keyboard navigation:** Colour palettes and group icons can now be navigated and selected entirely using the keyboard. Saved colours can also be removed without reaching for the mouse.
+- **Keyboard navigation:** Lumen now supports more keyboard-driven workflows, including dialogs, sleep timers, colour palettes, and group icons. You can navigate between controls, activate selections, and manage saved colours without relying on a mouse.
 
 Do not turn every interaction into a separate bullet:
 
@@ -54,9 +61,17 @@ Do not turn every interaction into a separate bullet:
 
 Do not write entries such as "Refactored connection handling", "Updated dependencies", or "Added more tests" unless that work changes something a user or packager needs to know.
 
+## Consolidation
+
+Before drafting public notes, group the inspected changes by their broader user-facing purpose. Identify every user-facing change, then decide which changes deserve an independent entry and which should be absorbed into a broader one.
+
+If several changes improve the same workflow, they normally appear together. Keyboard support for dialogs, sleep timers, colour palettes, saved colours, and group icons is one improvement: keyboard navigation. Focus visibility is a separate outcome, because it changes how clearly the current control can be seen. A sleep-timer status bug remains a bug fix, because it corrects a different problem.
+
+Do not preserve every change as a separate bullet and only rewrite its wording. Remove repetitive explanations and implementation-level details that do not materially help users. Draft the notes with the smallest number of entries that still communicates the release accurately.
+
 ## Style reference
 
-The following example shows the intended public style. It is a writing reference only. It is not a template to copy for later releases, and it is not evidence of a published release.
+The following example shows the intended public style and grouping. It is a writing reference only. It is not a template to copy for later releases, and it is not evidence of a published release. Group later changes according to their actual purpose.
 
 ```markdown
 # Lumen 0.4.5
@@ -65,15 +80,15 @@ This release makes Lumen easier to navigate and use without a mouse. Keyboard su
 
 ## Improvements
 
-- **Keyboard navigation:** You can now complete common actions using the keyboard, including renaming devices, creating groups, adding lights and setting sleep timers. Colour palettes and group icons can also be navigated and selected using Enter or Space, while saved colours can be removed with Delete or Backspace.
+- **Keyboard navigation:** Lumen now supports more keyboard-driven workflows, including dialogs, sleep timers, colour palettes, and group icons. You can navigate between controls, activate selections, and manage saved colours without relying on a mouse.
 - **Focus visibility:** Keyboard focus is now easier to identify throughout the interface, making it clearer which colour, group icon or slider you're interacting with.
 
 ## Bug Fixes
 
-- **Sleep timer:** Fixed an issue where setting a sleep timer on a powered-off light could make it appear as though the timer had been scheduled successfully. Lumen now restores the previous timer status and explains that the light needs to be turned on.
+- **Sleep timer:** Setting a sleep timer on a powered-off light could make it appear as though the timer had been scheduled successfully. Lumen now restores the previous timer status and explains that the light needs to be turned on.
 ```
 
-Keep useful specifics such as Enter, Space, Delete, or Backspace when they help a reader, and fold them into the grouped entry rather than giving each key its own bullet.
+That example has three meaningful entries: keyboard navigation, focus visibility, and more reliable sleep-timer feedback. Include a specific key, control, or limitation only when it helps a reader understand a meaningful difference.
 
 ## Internal report and public notes
 
@@ -85,7 +100,7 @@ The public GitHub notes are for people who use or install Lumen. They should:
 
 - Focus on user-facing changes.
 - Use natural language.
-- Consolidate related changes.
+- Consolidate related changes into a small number of meaningful entries.
 - Avoid internal development details.
 - Avoid listing tests, refactoring, or CI changes unless that work matters to users or packagers.
 - Avoid implementation filenames and internal architecture references.
@@ -210,7 +225,7 @@ Use the repository, not a previous summary, as the source of truth.
 
 If the branch, the version files, or the release range is unclear, stop and ask before drafting notes.
 
-Classify each relevant change as a new feature, an improvement, a bug fix, a security change, a breaking change, an important notice, or an internal change. Group related commits into one entry. In the public notes, group related user-facing changes that address the same area.
+Classify each relevant change as a new feature, an improvement, a bug fix, a security change, a breaking change, an important notice, or an internal change. Group related commits into one entry. Before drafting the public notes, consolidate related user-facing changes by their broader purpose, as described in the consolidation section.
 
 ## Versioning
 
@@ -345,7 +360,7 @@ Before presenting notes as ready, verify that:
 - Documentation changes that affect users are reflected.
 - Unmerged or uncommitted work is not described as released.
 - Internal work is not presented as a user-facing feature.
-- Public notes follow the writing principles, group related changes, and are not a copy of the internal change breakdown.
+- Public notes follow the writing principles, consolidate related changes into meaningful entries, and are not a copy of the internal change breakdown.
 - Version numbers agree.
 - The installation instructions match the asset that will be published.
 - User configuration is not described as preserved or migrated without evidence.
