@@ -343,6 +343,7 @@ impl ColorPopover {
                 .build();
             let parent = popover.root().and_downcast::<gtk::Window>();
             let popover = popover.clone();
+            attach_custom_color_dialog();
             dialog.choose_rgba(
                 parent.as_ref(),
                 Some(&initial),
@@ -432,6 +433,70 @@ fn handle_color_popover_key(popover: &ColorPopover, key: gdk::Key) -> glib::Prop
         return glib::Propagation::Stop;
     }
     glib::Propagation::Proceed
+}
+
+fn attach_custom_color_dialog() {
+    let attempts = std::rc::Rc::new(std::cell::Cell::new(0u8));
+    glib::timeout_add_local(std::time::Duration::from_millis(50), move || {
+        attempts.set(attempts.get().saturating_add(1));
+        for widget in gtk::Window::list_toplevels() {
+            let Ok(window) = widget.downcast::<gtk::Window>() else {
+                continue;
+            };
+            let title = window.title().unwrap_or_default();
+            if title != gettext("Custom Color") && title != "Custom Color" {
+                continue;
+            }
+            let keys = gtk::EventControllerKey::new();
+            keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+            keys.connect_key_pressed(move |controller, key, _, _| {
+                let window = controller.widget().and_downcast::<gtk::Window>();
+                let focus = window.as_ref().and_then(gtk::prelude::RootExt::focus);
+                if confirm_custom_color_swatch(window.as_ref(), focus.as_ref(), key) {
+                    glib::Propagation::Stop
+                } else {
+                    glib::Propagation::Proceed
+                }
+            });
+            window.add_controller(keys);
+            return glib::ControlFlow::Break;
+        }
+        if attempts.get() >= 20 {
+            glib::ControlFlow::Break
+        } else {
+            glib::ControlFlow::Continue
+        }
+    });
+}
+
+#[allow(deprecated)]
+fn confirm_custom_color_swatch(
+    window: Option<&gtk::Window>,
+    focus: Option<&gtk::Widget>,
+    key: gdk::Key,
+) -> bool {
+    if !matches!(
+        key,
+        gdk::Key::Return | gdk::Key::KP_Enter | gdk::Key::ISO_Enter | gdk::Key::space
+    ) {
+        return false;
+    }
+    let (Some(window), Some(focus)) = (window, focus) else {
+        return false;
+    };
+    if focus.type_().name() != "GtkColorSwatch" {
+        return false;
+    }
+    if !focus.property::<bool>("selectable") {
+        return false;
+    }
+    let color = focus.property::<gdk::RGBA>("rgba");
+    let Some(dialog) = window.clone().downcast::<gtk::ColorChooserDialog>().ok() else {
+        return false;
+    };
+    dialog.set_rgba(&color);
+    dialog.response(gtk::ResponseType::Ok);
+    true
 }
 
 fn choice_rgb(choice: TintChoice) -> (u8, u8, u8) {
