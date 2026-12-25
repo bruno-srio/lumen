@@ -717,7 +717,7 @@ fn apply_command(
             })
         }
         "set_name" => {
-            let Some(name) = arg_str(params, 0) else {
+            let Some(name) = arg_str(params, 0).filter(|name| !name.contains(['\r', '\n'])) else {
                 return CommandOutcome::Error("invalid params");
             };
             state.name = name.to_string();
@@ -866,8 +866,12 @@ async fn bind_discovery(port: u16) -> std::io::Result<UdpSocket> {
 
 async fn reply_search(socket: &UdpSocket, peer: SocketAddr, bulbs: &[SimBulb]) {
     for bulb in bulbs {
-        let message = format_search_response(&discovery_info(bulb, Ipv4Addr::LOCALHOST));
-        let _ = socket.send_to(message.as_bytes(), peer).await;
+        match format_search_response(&discovery_info(bulb, Ipv4Addr::LOCALHOST)) {
+            Ok(message) => {
+                let _ = socket.send_to(message.as_bytes(), peer).await;
+            }
+            Err(error) => debug!("skipping invalid simulator discovery response: {error}"),
+        }
     }
 }
 
@@ -897,6 +901,28 @@ mod tests {
     use super::*;
     use std::time::Duration as StdDuration;
     use yeelight::{allows_control, search_request, validate_discovery};
+
+    #[tokio::test]
+    async fn set_name_rejects_json_line_breaks_without_changing_discovery() {
+        let network = SimNetwork::start(SimConfig {
+            discovery_port: 0,
+            bulbs: vec![BulbSpec::color("0x000000000000a011", "Desk")],
+            ..SimConfig::default()
+        })
+        .await
+        .unwrap();
+        let bulb = &network.bulbs()[0];
+
+        for name in ["two\rlines", "two\nlines"] {
+            let command = json!({"id": 1, "method": "set_name", "params": [name]});
+            let reply = answer(&bulb.inner, &command.to_string(), false).await;
+            let reply: Value = serde_json::from_str(&reply).unwrap();
+            assert_eq!(reply["error"]["message"], "invalid params");
+            assert_eq!(discovery_info(bulb, Ipv4Addr::LOCALHOST).name, "Desk");
+        }
+
+        network.shutdown().await;
+    }
 
     #[tokio::test]
     async fn wildcard_listener_does_not_hide_loopback_discovery() {
