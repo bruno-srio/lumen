@@ -8,6 +8,8 @@
 //! and per-minute command limits.
 
 use serde_json::{json, Value};
+use std::borrow::Cow;
+use std::io::Write;
 use std::net::{Ipv4Addr, SocketAddr};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -597,6 +599,9 @@ async fn answer(inner: &BulbInner, text: &str, over_quota: bool) -> String {
         if let Some(scripted) = scripted_sync(inner, message.id) {
             return scripted;
         }
+        let state = inner.state.lock().expect("bulb state");
+        return encode_properties(message.id, &message.params, &state)
+            .unwrap_or_else(|| encode_error(message.id, -1, "property result too large"));
     }
     let outcome = {
         let mut state = inner.state.lock().expect("bulb state");
@@ -637,18 +642,10 @@ fn apply_command(
     state: &mut LiveState,
     support: &[String],
 ) -> CommandOutcome {
-    if method != "get_prop" && !support.iter().any(|item| item == method) {
+    if !support.iter().any(|item| item == method) {
         return CommandOutcome::Error("unsupported method");
     }
     match method {
-        "get_prop" => {
-            let values = params
-                .iter()
-                .map(|value| value.as_str().unwrap_or_default())
-                .map(|name| property(state, name))
-                .collect();
-            CommandOutcome::Props(values)
-        }
         "set_power" | "toggle" => {
             let on = if method == "toggle" {
                 !state.power
@@ -805,19 +802,40 @@ fn color_state(state: &LiveState) -> LightState {
     }
 }
 
-fn property(state: &LiveState, name: &str) -> String {
+fn encode_properties(id: u32, params: &[Value], state: &LiveState) -> Option<String> {
+    // Match the client's line limit, including JSON escaping and the terminator.
+    // Writing into a slice stops at the limit without cloning stored strings.
+    let mut frame = [0; MAX_MESSAGE_BYTES];
+    let mut remaining = frame.as_mut_slice();
+    write!(remaining, "{{\"id\":{id},\"result\":[").ok()?;
+    for (index, selector) in params.iter().enumerate() {
+        if index > 0 {
+            remaining.write_all(b",").ok()?;
+        }
+        let value = property(state, selector.as_str().unwrap_or_default());
+        if value.len() > remaining.len() {
+            return None;
+        }
+        serde_json::to_writer(&mut remaining, value.as_ref()).ok()?;
+    }
+    remaining.write_all(b"]}\r\n").ok()?;
+    let length = MAX_MESSAGE_BYTES - remaining.len();
+    Some(String::from_utf8(frame[..length].to_vec()).expect("property result is UTF-8"))
+}
+
+fn property<'a>(state: &'a LiveState, name: &str) -> Cow<'a, str> {
     match name {
-        "power" => if state.power { "on" } else { "off" }.to_string(),
-        "bright" => state.bright.to_string(),
-        "ct" => state.ct.to_string(),
-        "rgb" => state.rgb.to_string(),
-        "hue" => state.hue.to_string(),
-        "sat" => state.sat.to_string(),
-        "color_mode" => state.color_mode.to_string(),
-        "name" => state.name.clone(),
-        "flowing" => if state.flowing { "1" } else { "0" }.to_string(),
-        "delayoff" => state.delayoff.to_string(),
-        _ => String::new(),
+        "power" => if state.power { "on" } else { "off" }.into(),
+        "bright" => state.bright.to_string().into(),
+        "ct" => state.ct.to_string().into(),
+        "rgb" => state.rgb.to_string().into(),
+        "hue" => state.hue.to_string().into(),
+        "sat" => state.sat.to_string().into(),
+        "color_mode" => state.color_mode.to_string().into(),
+        "name" => state.name.as_str().into(),
+        "flowing" => if state.flowing { "1" } else { "0" }.into(),
+        "delayoff" => state.delayoff.to_string().into(),
+        _ => "".into(),
     }
 }
 
@@ -897,6 +915,43 @@ mod tests {
     use super::*;
     use std::time::Duration as StdDuration;
     use yeelight::{allows_control, search_request, validate_discovery};
+
+    #[tokio::test]
+    async fn property_response_respects_encoded_line_limit() {
+        let id = u32::MAX;
+        let mut name = "é\0".repeat(1000);
+        let expected = |name: &str| {
+            yeelight::encode_result_strings(id, &[name.into(), "".into(), "on".into(), "on".into()])
+        };
+        name.push_str(&"x".repeat(MAX_MESSAGE_BYTES - expected(&name).len()));
+        let network = SimNetwork::start(SimConfig {
+            discovery_port: 0,
+            bulbs: vec![BulbSpec::color("0x000000000000a011", &name)],
+            ..SimConfig::default()
+        })
+        .await
+        .unwrap();
+        let inner = &network.bulbs()[0].inner;
+        let request =
+            |params: &[&str]| json!({"id": id, "method": "get_prop", "params": params}).to_string();
+        let reply = answer(
+            inner,
+            &request(&["name", "unknown", "power", "power"]),
+            false,
+        )
+        .await;
+        assert_eq!(reply.len(), MAX_MESSAGE_BYTES);
+        assert_eq!(reply, expected(&name));
+
+        let reply = answer(
+            inner,
+            &request(&["name", "unknown", "power", "power", "unknown"]),
+            false,
+        )
+        .await;
+        assert_eq!(reply, encode_error(id, -1, "property result too large"));
+        network.shutdown().await;
+    }
 
     #[tokio::test]
     async fn wildcard_listener_does_not_hide_loopback_discovery() {
