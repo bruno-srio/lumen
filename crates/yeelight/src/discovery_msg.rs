@@ -60,7 +60,11 @@ pub fn parse_discovery(message: &str) -> Result<DiscoveryInfo, Error> {
         let Some((name, value)) = line.split_once(':') else {
             continue;
         };
-        headers.insert(name.trim().to_ascii_lowercase(), value.trim().to_string());
+        let name = name.trim().to_ascii_lowercase();
+        if matches!(name.as_str(), "id" | "location") && headers.contains_key(&name) {
+            return Err(Error::Parse(format!("duplicate discovery header: {name}")));
+        }
+        headers.insert(name, value.trim().to_string());
     }
 
     let id = headers
@@ -144,15 +148,25 @@ pub fn validate_discovery(message: &str, source: Ipv4Addr) -> Result<DiscoveryIn
     Ok(info)
 }
 
-pub fn format_search_response(info: &DiscoveryInfo) -> String {
+/// Format a discovery response, rejecting CR or LF in header values.
+pub fn format_search_response(info: &DiscoveryInfo) -> Result<String, Error> {
     format_message("HTTP/1.1 200 OK", info, false)
 }
 
-pub fn format_notify(info: &DiscoveryInfo) -> String {
+/// Format a discovery announcement, rejecting CR or LF in header values.
+pub fn format_notify(info: &DiscoveryInfo) -> Result<String, Error> {
     format_message("NOTIFY * HTTP/1.1", info, true)
 }
 
-fn format_message(start: &str, info: &DiscoveryInfo, notify: bool) -> String {
+fn format_message(start: &str, info: &DiscoveryInfo, notify: bool) -> Result<String, Error> {
+    if [info.id.as_str(), &info.model, &info.fw_ver, &info.name]
+        .into_iter()
+        .chain(info.support.iter().map(String::as_str))
+        .any(|value| value.contains(['\r', '\n']))
+    {
+        return Err(Error::Rejected("discovery header value contains CR or LF"));
+    }
+
     let max_age = info.max_age.unwrap_or(3600);
     let mut out = format!("{start}\r\nCache-Control: max-age={max_age}\r\n");
     if notify {
@@ -186,7 +200,7 @@ fn format_message(start: &str, info: &DiscoveryInfo, notify: bool) -> String {
     }
     out.push_str(&format!("name: {}\r\n", info.name));
     out.push_str("\r\n");
-    out
+    Ok(out)
 }
 
 fn parse_location(value: &str) -> Result<SocketAddr, Error> {
@@ -324,12 +338,57 @@ name: my_bulb\r\n\
     }
 
     #[test]
+    fn rejects_duplicate_id_and_location_headers() {
+        for duplicate in [
+            " ID : 0x000000000015243f",
+            "lOcAtIoN: yeelight://192.168.1.239:55443",
+        ] {
+            let message =
+                RESPONSE.replace("name: my_bulb", &format!("name: my_bulb\r\n{duplicate}"));
+            assert!(parse_discovery(&message).is_err(), "{duplicate}");
+        }
+    }
+
+    #[test]
+    fn both_formatters_reject_line_breaks_in_every_text_field() {
+        let info = parse_discovery(RESPONSE).unwrap();
+        for delimiter in ['\r', '\n'] {
+            let value = format!("two{delimiter}lines");
+            for invalid in [
+                DiscoveryInfo {
+                    id: DeviceId::new(&value),
+                    ..info.clone()
+                },
+                DiscoveryInfo {
+                    model: value.clone(),
+                    ..info.clone()
+                },
+                DiscoveryInfo {
+                    fw_ver: value.clone(),
+                    ..info.clone()
+                },
+                DiscoveryInfo {
+                    support: vec![value.clone()],
+                    ..info.clone()
+                },
+                DiscoveryInfo {
+                    name: value,
+                    ..info.clone()
+                },
+            ] {
+                assert!(format_search_response(&invalid).is_err());
+                assert!(format_notify(&invalid).is_err());
+            }
+        }
+    }
+
+    #[test]
     fn formatted_messages_parse_back() {
         let info = parse_discovery(RESPONSE).unwrap();
-        let again = parse_discovery(&format_search_response(&info)).unwrap();
+        let again = parse_discovery(&format_search_response(&info).unwrap()).unwrap();
         assert_eq!(again.id, info.id);
         assert_eq!(again.support, info.support);
-        let notify = parse_discovery(&format_notify(&info)).unwrap();
+        let notify = parse_discovery(&format_notify(&info).unwrap()).unwrap();
         assert_eq!(notify.location, info.location);
     }
 }
