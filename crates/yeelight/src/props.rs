@@ -17,11 +17,11 @@ impl DeviceId {
         &self.0
     }
 
-    /// Last four hex digits, used in the generated display name.
+    /// Up to four trailing Unicode scalar values after removing the `0x` prefix.
     pub fn suffix(&self) -> String {
-        let hex = self.0.trim_start_matches("0x");
-        let start = hex.len().saturating_sub(4);
-        hex[start..].to_string()
+        let id = self.0.trim_start_matches("0x");
+        let start = id.char_indices().rev().nth(3).map_or(0, |(index, _)| index);
+        id[start..].to_string()
     }
 }
 
@@ -220,6 +220,12 @@ mod tests {
         assert_eq!(id.as_str(), "0x000000000015243f");
         assert_eq!(id.suffix(), "243f");
         assert_eq!(id, DeviceId::new("0x000000000015243f"));
+    }
+
+    #[test]
+    fn id_suffix_keeps_whole_unicode_characters() {
+        assert_eq!(DeviceId::new("0xlight灯り🌈é").suffix(), "灯り🌈é");
+        assert_eq!(DeviceId::new("0x灯り").suffix(), "灯り");
     }
 
     #[test]
